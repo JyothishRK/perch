@@ -134,6 +134,10 @@ class NowPlayingViewModel @Inject constructor(
         _ui.value = _ui.value.copy(track = track, lastApp = track?.packageName ?: _ui.value.lastApp)
     }
 
+    /** First non-blank value among [keys]; apps differ on which they fill. */
+    private fun MediaMetadata?.text(vararg keys: String): String =
+        keys.firstNotNullOfOrNull { k -> this?.getString(k)?.takeIf { it.isNotBlank() } }.orEmpty()
+
     private fun buildTrack(c: MediaController): Track {
         val m = c.metadata
         val s = c.playbackState
@@ -141,8 +145,8 @@ class NowPlayingViewModel @Inject constructor(
         val pkg = c.packageName
         val info = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull()
         return Track(
-            title = m?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty(),
-            artist = (m?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: m?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)).orEmpty(),
+            title = m.text(MediaMetadata.METADATA_KEY_TITLE, MediaMetadata.METADATA_KEY_DISPLAY_TITLE),
+            artist = m.text(MediaMetadata.METADATA_KEY_ARTIST, MediaMetadata.METADATA_KEY_ALBUM_ARTIST, MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE),
             album = m?.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty(),
             artBitmap = m?.getBitmap(MediaMetadata.METADATA_KEY_ART) ?: m?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART),
             artUri = m?.getString(MediaMetadata.METADATA_KEY_ART_URI) ?: m?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI),
