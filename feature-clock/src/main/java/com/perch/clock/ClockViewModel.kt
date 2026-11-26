@@ -19,10 +19,10 @@ class ClockViewModel @Inject constructor(ticker: ClockTicker, alarms: AlarmsRead
 }
 
 /** "Alarm 07:30 · in 8 h 12 min" */
-fun alarmText(alarm: ZonedDateTime, now: ZonedDateTime): String {
+/** "in 8 h 12 min" until [alarm]. */
+fun timeLeftText(alarm: ZonedDateTime, now: ZonedDateTime): String {
     val mins = Duration.between(now, alarm).toMinutes().coerceAtLeast(0)
     val h = mins / 60
     val m = mins % 60
-    val left = if (h > 0) "$h h $m min" else "$m min"
-    return "Alarm ${alarm.format(DateTimeFormatter.ofPattern("HH:mm"))} · in $left"
+    return if (h > 0) "in $h h $m min" else "in $m min"
 }
