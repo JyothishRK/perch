@@ -1,5 +1,10 @@
 package com.perch.clock
 
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.res.painterResource
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,7 +46,7 @@ private val TimeFormat = DateTimeFormatter.ofPattern("HH:mm")
 
 /** StandBy-style clock: huge condensed digits left, day/date and next alarm in a column on the right. */
 @Composable
-fun ClockPage(vm: ClockViewModel = hiltViewModel()) {
+fun ClockPage(onOpenSettings: () -> Unit = {}, vm: ClockViewModel = hiltViewModel()) {
     val now by vm.now.collectAsStateWithLifecycle()
     val alarm by vm.nextAlarm.collectAsStateWithLifecycle()
     val accent = MaterialTheme.colorScheme.primary
@@ -50,8 +55,9 @@ fun ClockPage(vm: ClockViewModel = hiltViewModel()) {
     PageScaffold(showCornerClock = false) {
         Row(Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 24.dp), verticalAlignment = Alignment.CenterVertically) {
             BigTime(now.format(TimeFormat), accent, Modifier.weight(1f).fillMaxHeight())
-            Column(Modifier.width(190.dp).fillMaxHeight().padding(vertical = 16.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            Column(Modifier.width(220.dp).fillMaxHeight().padding(vertical = 16.dp), verticalArrangement = Arrangement.SpaceBetween) {
                 val label = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.SemiBold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     buildAnnotatedString {
                         withStyle(SpanStyle(color = accent)) {
@@ -61,7 +67,17 @@ fun ClockPage(vm: ClockViewModel = hiltViewModel()) {
                         withStyle(SpanStyle(color = text)) { append(now.dayOfMonth.toString()) }
                     },
                     style = label,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
                 )
+                // Visible settings entry on the first screen, so nobody has to discover the long-press.
+                Icon(
+                    painterResource(com.perch.core.R.drawable.ic_settings),
+                    contentDescription = "Settings",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clip(CircleShape).clickable(onClick = onOpenSettings).padding(10.dp).size(28.dp),
+                )
+                }
                 val a = alarm
                 if (a != null) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
