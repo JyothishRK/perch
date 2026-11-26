@@ -18,6 +18,11 @@ import androidx.compose.runtime.collectAsState
 import com.perch.core.pages.PageVisibility
 import com.perch.core.settings.SettingsRepository
 import com.perch.core.time.ClockTicker
+import com.perch.core.log.PerchLog
+import com.perch.timer.AlarmScheduler
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -28,6 +33,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var pageVisibility: PageVisibility
     @Inject lateinit var settings: SettingsRepository
     @Inject lateinit var ticker: ClockTicker
+    @Inject lateinit var alarmScheduler: AlarmScheduler
 
     private val powerReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) = applyKeepOn(i.action == Intent.ACTION_POWER_CONNECTED)
@@ -35,6 +41,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Self-heal after force-stop or a revoked-then-regranted exact-alarm permission. Only on a user launch,
+        // never on a receiver cold start, where it would race the fire handling.
+        if (savedInstanceState == null) lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { alarmScheduler.rescheduleAll() }.onFailure { PerchLog.e("MainActivity", "rescheduleAll failed", it) }
+        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE

@@ -87,9 +87,11 @@ class RingService : Service() {
         } catch (e: Exception) {
             PerchLog.e(TAG, "startForeground failed, using fallback notification", e)
             fallback(this, ring)
-            // No stopSelf(): stopping while the startForegroundService() requirement may be pending crashes the
-            // process. Stay started (not foreground) so the page bar stays until Stop / Snooze / fallback timeout.
             fallbackActive = true
+            // startForegroundService() still requires a startForeground() call or the system kills the process.
+            // Retry once without the explicit type; if that also fails the insistent fallback notification still rings.
+            runCatching { startForeground(NOTIFICATION_ID, notification(this, ring, CHANNEL_FALLBACK)) }
+                .onFailure { PerchLog.e(TAG, "startForeground retry failed", it) }
             return
         }
         // Works when Perch is on screen (desk mode); otherwise background starts are blocked and the FSI takes over.
