@@ -5,6 +5,7 @@ import android.os.Message
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
@@ -25,6 +26,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -97,9 +99,8 @@ fun ClaudeSettingsSection() {
 
     if (showLogin) {
         LoginDialog(
-            onKey = { key ->
-                vm.connect(key)
-                showLogin = false
+            onKey = { key, onFail ->
+                vm.connect(key) { ok -> if (ok) showLogin = false else onFail() }
             },
             onUsePasteKey = {
                 showLogin = false
@@ -164,8 +165,10 @@ private fun PasteKey(onSubmit: (String, (Boolean) -> Unit) -> Unit, reconnect: B
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun LoginDialog(onKey: (String) -> Unit, onUsePasteKey: () -> Unit, onDismiss: () -> Unit) {
+private fun LoginDialog(onKey: (String, onFail: () -> Unit) -> Unit, onUsePasteKey: () -> Unit, onDismiss: () -> Unit) {
     var webView by remember { mutableStateOf<WebView?>(null) }
+    var popup by remember { mutableStateOf<WebView?>(null) }
+    var keyRejected by remember { mutableStateOf(false) }
     var onGoogle by remember { mutableStateOf(false) }
     var link by remember { mutableStateOf("") }
     var linkError by remember { mutableStateOf(false) }
@@ -174,11 +177,16 @@ private fun LoginDialog(onKey: (String) -> Unit, onUsePasteKey: () -> Unit, onDi
         if (!done) {
             readSessionKey()?.let {
                 done = true
-                onKey(it)
+                onKey(it) { keyRejected = true }
                 // Don't leave the sessionKey in WebView's plaintext cookie store.
-                CookieManager.getInstance().apply { removeAllCookies(null); flush() }
+                clearWebLogin(webView)
             }
         }
+    }
+    // Start clean (no stale sessionKey from an earlier attempt) and wipe again on every exit.
+    DisposableEffect(Unit) {
+        clearWebLogin(null)
+        onDispose { clearWebLogin(webView) }
     }
     LaunchedEffect(Unit) {
         while (!done) {
@@ -217,6 +225,13 @@ private fun LoginDialog(onKey: (String) -> Unit, onUsePasteKey: () -> Unit, onDi
                     if (url != null) webView?.loadUrl(url)
                 }) { Text("Open") }
             }
+            if (keyRejected) {
+                Text(
+                    "Signed in, but Perch couldn't use the session key it got. Close this and paste the key instead.",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
             if (onGoogle) {
                 Column(
                     Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(12.dp),
@@ -237,9 +252,11 @@ private fun LoginDialog(onKey: (String) -> Unit, onUsePasteKey: () -> Unit, onDi
                         settings.domStorageEnabled = true
                         CookieManager.getInstance().setAcceptCookie(true)
                         webViewClient = object : WebViewClient() {
-                            // false = load here; true = drop it. Never hand off to another app.
-                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                                !isWebUrl(request.url.toString())
+                            // false = load here; true = drop it. Never hand off to another app or site.
+                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                val url = request.url.toString()
+                                return !isWebUrl(url) || (request.isForMainFrame && !isAllowedLoginUrl(url))
+                            }
 
                             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                                 onGoogle = isGoogleSignIn(url)
@@ -254,25 +271,40 @@ private fun LoginDialog(onKey: (String) -> Unit, onUsePasteKey: () -> Unit, onDi
                         settings.setSupportMultipleWindows(true)
                         webChromeClient = object : WebChromeClient() {
                             override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
-                                val popup = WebView(view.context)
-                                popup.webViewClient = object : WebViewClient() {
+                                if (!isUserGesture) return false
+                                popup?.destroy()
+                                val p = WebView(view.context)
+                                p.webViewClient = object : WebViewClient() {
                                     override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
                                         val url = request.url.toString()
-                                        if (isWebUrl(url)) view.loadUrl(url)
-                                        v.post { v.destroy() }
+                                        if (!isWebUrl(url)) return true // e.g. about:blank before the real URL
+                                        if (isAllowedLoginUrl(url)) view.loadUrl(url)
+                                        v.post { v.destroy(); if (popup === v) popup = null }
                                         return true
                                     }
                                 }
-                                (resultMsg.obj as WebView.WebViewTransport).webView = popup
+                                popup = p
+                                (resultMsg.obj as WebView.WebViewTransport).webView = p
                                 resultMsg.sendToTarget()
                                 return true
+                            }
+
+                            override fun onCloseWindow(window: WebView) {
+                                if (window === popup) popup = null
+                                window.destroy()
                             }
                         }
                         loadUrl("$CLAUDE_URL/login")
                         webView = this
                     }
                 },
-                onRelease = { it.destroy(); webView = null },
+                onRelease = {
+                    popup?.destroy()
+                    popup = null
+                    clearWebLogin(it)
+                    it.destroy()
+                    webView = null
+                },
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
         }
@@ -281,6 +313,13 @@ private fun LoginDialog(onKey: (String) -> Unit, onUsePasteKey: () -> Unit, onDi
 
 private const val CLAUDE_URL = "https://claude.ai"
 private val CLAUDE_COOKIE_URLS = listOf(CLAUDE_URL, "https://www.claude.ai")
+
+/** Wipes everything the login WebView keeps on disk: cookies (incl. sessionKey), web storage, cache. */
+private fun clearWebLogin(view: WebView?) {
+    CookieManager.getInstance().apply { removeAllCookies(null); flush() }
+    WebStorage.getInstance().deleteAllData()
+    view?.clearCache(true)
+}
 
 private fun readSessionKey(): String? = CookieManager.getInstance().let { cm ->
     CLAUDE_COOKIE_URLS.firstNotNullOfOrNull { sessionKeyFrom(cm.getCookie(it)) }
@@ -294,6 +333,19 @@ internal fun sessionKeyFrom(cookies: String?): String? = cookies?.split(';')
     ?.takeIf { it.isNotBlank() }
 
 private val LOGIN_LINK_HOSTS = listOf("claude.ai", "anthropic.com")
+private val NAV_HOSTS = LOGIN_LINK_HOSTS + listOf("accounts.google.com", "google.com")
+
+private fun hostIn(host: String?, hosts: List<String>): Boolean =
+    host != null && hosts.any { host == it || host.endsWith(".$it") }
+
+/**
+ * Top-level navigation the login WebView may follow: https on claude.ai/anthropic.com, plus Google's
+ * sign-in hosts so the "Google doesn't work here" banner can show. Everything else is dropped.
+ */
+internal fun isAllowedLoginUrl(url: String?): Boolean {
+    val uri = runCatching { URI(url?.trim()) }.getOrNull() ?: return false
+    return uri.scheme.equals("https", true) && hostIn(uri.host?.lowercase(), NAV_HOSTS)
+}
 
 private fun hostOf(url: String?): String? = runCatching { URI(url?.trim()).host?.lowercase() }.getOrNull()
 
@@ -312,6 +364,5 @@ internal fun loginLinkFrom(pasted: String): String? {
     val url = pasted.trim().split(Regex("\\s+")).firstOrNull { it.startsWith("https://", ignoreCase = true) } ?: return null
     val uri = runCatching { URI(url) }.getOrNull() ?: return null
     val host = uri.host?.lowercase() ?: return null
-    val ok = LOGIN_LINK_HOSTS.any { host == it || host.endsWith(".$it") }
-    return url.takeIf { uri.scheme.equals("https", true) && ok }
+    return url.takeIf { uri.scheme.equals("https", true) && hostIn(host, LOGIN_LINK_HOSTS) }
 }

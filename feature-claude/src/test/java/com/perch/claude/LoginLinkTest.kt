@@ -40,4 +40,14 @@ class LoginLinkTest {
         assertFalse(isWebUrl("intent://claude.ai/#Intent;scheme=https;package=com.anthropic.claude;end"))
         assertFalse(isWebUrl("mailto:a@b.c"))
     }
+
+    @Test fun allowsOnlyLoginHostsOverHttps() {
+        assertTrue(isAllowedLoginUrl("https://claude.ai/login"))
+        assertTrue(isAllowedLoginUrl("https://www.anthropic.com/legal"))
+        assertTrue(isAllowedLoginUrl("https://accounts.google.com/o/oauth2/v2/auth"))
+        assertFalse(isAllowedLoginUrl("http://claude.ai/login"))
+        assertFalse(isAllowedLoginUrl("https://evil.com/claude.ai"))
+        assertFalse(isAllowedLoginUrl("https://notgoogle.com/"))
+        assertFalse(isAllowedLoginUrl(null))
+    }
 }
