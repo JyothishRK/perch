@@ -1,5 +1,6 @@
 package com.perch.media
 
+import android.net.Uri
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
@@ -206,6 +207,12 @@ class NowPlayingViewModel @Inject constructor(
         val intent = if (Build.VERSION.SDK_INT >= 30) detail else general
         runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             .onFailure { ctx.startActivity(general.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+
+    fun openAppInfo() {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null))
+        runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure { runCatching { ctx.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
     }
 
     override fun onCleared() = detach()

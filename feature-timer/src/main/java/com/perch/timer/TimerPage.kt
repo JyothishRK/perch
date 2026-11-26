@@ -215,7 +215,7 @@ private fun Notice(text: String, modifier: Modifier, actions: @Composable () -> 
             .background(MaterialTheme.colorScheme.surface).padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.weight(1f))
         actions()
     }
 }
@@ -240,7 +240,7 @@ private fun TimerPane(
         value = timer?.remainingAt(System.currentTimeMillis()) ?: total
     }
     val fraction = if (total > 0) remaining.toFloat() / total else 0f
-    val amber = MaterialTheme.colorScheme.primary
+    val ringColor = MaterialTheme.colorScheme.secondary
     val track = MaterialTheme.colorScheme.surface
 
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
@@ -249,7 +249,7 @@ private fun TimerPane(
                 val stroke = 10.dp.toPx()
                 inset(stroke / 2) {
                     drawArc(track, 0f, 360f, useCenter = false, style = Stroke(stroke))
-                    drawArc(amber, -90f, 360f * fraction, useCenter = false, style = Stroke(stroke, cap = StrokeCap.Round))
+                    drawArc(ringColor, -90f, 360f * fraction, useCenter = false, style = Stroke(stroke, cap = StrokeCap.Round))
                 }
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {

@@ -134,7 +134,7 @@ private fun WindowColumn(label: String, w: UsageWindow, stale: Boolean, now: Lon
     // A window whose reset time has passed is outdated too, even if the fetch is recent.
     val grey = stale || (w.resetsAt?.let { it.toEpochMilli() <= now } == true)
     val color = if (grey) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onBackground
-    val bar = if (grey) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary
+    val bar = if (grey) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.secondary
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(label, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("${w.percent.roundToInt()}%", style = NumeralStyle.copy(fontSize = 96.sp, lineHeight = 100.sp), color = color)
