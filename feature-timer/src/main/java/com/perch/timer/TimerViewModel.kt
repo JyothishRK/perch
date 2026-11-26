@@ -1,0 +1,28 @@
+package com.perch.timer
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+@HiltViewModel
+class TimerViewModel @Inject constructor(dao: TimerDao, private val scheduler: AlarmScheduler) : ViewModel() {
+    val alarms: StateFlow<List<AlarmEntity>> =
+        dao.observeAlarms().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val timer: StateFlow<TimerEntity?> =
+        dao.observeTimer().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    fun startTimer(label: String, minutes: Int) = io { scheduler.startTimer(label, minutes * 60_000L) }
+    fun pauseOrResume() = io { if (timer.value?.endAt != null) scheduler.pauseTimer() else scheduler.resumeTimer() }
+    fun resetTimer() = io { scheduler.resetTimer() }
+    fun saveAlarm(alarm: AlarmEntity) = io { scheduler.saveAlarm(alarm) }
+    fun deleteAlarm(alarm: AlarmEntity) = io { scheduler.deleteAlarm(alarm) }
+
+    private fun io(block: suspend () -> Unit) {
+        viewModelScope.launch { block() }
+    }
+}

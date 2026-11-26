@@ -17,6 +17,8 @@ kotlin { jvmToolchain(21) }
 dependencies {
     implementation(project(":core")) // brings Compose, Material 3, Hilt, lifecycle (api)
     implementation(libs.hilt.android) // Hilt plugin requires a direct dependency
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
     ksp(libs.hilt.compiler)
 
     testImplementation(libs.junit)

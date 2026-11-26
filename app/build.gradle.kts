@@ -18,7 +18,11 @@ android {
     }
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            // ponytail: debug key for personal sideloading; add a real release keystore before any wider sharing
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
     buildFeatures { compose = true }
@@ -39,6 +43,7 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
 
     androidTestImplementation(platform(libs.compose.bom))
+    testImplementation(libs.junit)
     androidTestImplementation(libs.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.test.ext.junit)
     debugImplementation(libs.compose.ui.test.manifest)

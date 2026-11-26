@@ -18,6 +18,9 @@ dependencies {
     implementation(project(":core")) // brings Compose, Material 3, Hilt, lifecycle (api)
     implementation(libs.hilt.android) // Hilt plugin requires a direct dependency
     ksp(libs.hilt.compiler)
+    implementation(libs.okhttp)
+    implementation(libs.kotlinx.serialization.json) // JsonElement only, no codegen plugin needed
+    implementation(libs.androidx.datastore.preferences)
 
     testImplementation(libs.junit)
     testImplementation(libs.turbine)

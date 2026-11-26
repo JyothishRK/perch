@@ -8,6 +8,7 @@ import dagger.hilt.android.HiltAndroidApp
 class PerchApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        PerchLog.init(filesDir)
+        // Device-protected: the process also starts before first unlock (alarm receivers are directBootAware).
+        PerchLog.init(createDeviceProtectedStorageContext().filesDir)
     }
 }

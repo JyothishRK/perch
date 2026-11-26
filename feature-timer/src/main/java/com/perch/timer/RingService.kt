@@ -1,0 +1,254 @@
+package com.perch.timer
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.media.RingtoneManager
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.os.UserManager
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.perch.core.log.PerchLog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+private const val TAG = "RingService"
+
+data class Ring(val label: String, val soundUri: String?)
+
+/**
+ * Owns the ring: foreground service (type systemExempted), looping sound on the alarm stream,
+ * vibration, the heads-up notification with full-screen intent and Stop / Snooze actions, and
+ * the 10 minute auto-stop. If the service cannot start, a fallback notification rings on its own.
+ */
+class RingService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var player: MediaPlayer? = null
+    private var autoStop: Job? = null
+    private var playJob: Job? = null
+    private var fallbackActive = false
+    private val vibrator: Vibrator by lazy {
+        if (Build.VERSION.SDK_INT >= 31) getSystemService(VibratorManager::class.java).defaultVibrator
+        else @Suppress("DEPRECATION") getSystemService(Vibrator::class.java)
+    }
+
+    override fun onBind(intent: Intent?) = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_START -> start(Ring(intent.getStringExtra(EXTRA_LABEL) ?: "Alarm", intent.getStringExtra(EXTRA_SOUND)))
+            ACTION_SNOOZE -> {
+                _current.value?.let(timerDeps().scheduler()::snooze)
+                stop()
+            }
+            else -> stop()
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun start(ring: Ring) {
+        releasePlayback()
+        fallbackActive = false
+        _current.value = ring
+        try {
+            ensureChannels(this)
+            val notification = notification(this, ring, CHANNEL_RING)
+            if (Build.VERSION.SDK_INT >= 34) {
+                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (e: Exception) {
+            PerchLog.e(TAG, "startForeground failed, using fallback notification", e)
+            fallback(this, ring)
+            fallbackActive = true
+            // startForegroundService() still requires a startForeground() call or the system kills the process.
+            // Retry once without the explicit type; if that also fails the insistent fallback notification still rings.
+            runCatching { startForeground(NOTIFICATION_ID, notification(this, ring, CHANNEL_FALLBACK)) }
+                .onFailure { PerchLog.e(TAG, "startForeground retry failed", it) }
+            return
+        }
+        // Works when Perch is on screen (desk mode); otherwise background starts are blocked and the FSI takes over.
+        runCatching { startActivity(Intent(this, RingingActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        vibrator.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 800, 800), 0), ALARM_ATTRS)
+        playJob = scope.launch { play(ring.soundUri) }
+        autoStop = scope.launch {
+            delay(AUTO_STOP_MS)
+            PerchLog.i(TAG, "auto-stop after 10 min")
+            stop()
+        }
+    }
+
+    private suspend fun play(alarmSound: String?) {
+        // Settings DataStore is credential-protected: before first unlock, skip it (reading would cache empty
+        // prefs for this process) and fall back to the default alarm sound.
+        val unlocked = getSystemService(UserManager::class.java).isUserUnlocked
+        val settingsSound = if (!unlocked) null else runCatching { timerDeps().settings().alarmSoundUri.first() }.getOrNull()
+        val candidates = listOfNotNull(alarmSound, settingsSound).map(Uri::parse) +
+            listOfNotNull(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM), RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))
+        for (uri in candidates) {
+            if (!currentCoroutineContext().isActive || _current.value == null) return // stopped or restarted meanwhile
+            val p = MediaPlayer()
+            try {
+                p.setAudioAttributes(ALARM_ATTRS)
+                p.setDataSource(this, uri)
+                p.isLooping = true
+                p.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK)
+                p.prepare()
+                if (!currentCoroutineContext().isActive) {
+                    p.release()
+                    return
+                }
+                p.start()
+                player?.release()
+                player = p
+                return
+            } catch (e: Exception) {
+                PerchLog.w(TAG, "sound unplayable, trying next", e)
+                p.release()
+            }
+        }
+        PerchLog.e(TAG, "no playable alarm sound; vibration and notification only")
+    }
+
+    private fun releasePlayback() {
+        autoStop?.cancel()
+        playJob?.cancel()
+        player?.release()
+        player = null
+        vibrator.cancel()
+    }
+
+    private fun stop() {
+        fallbackActive = false
+        releasePlayback()
+        _current.value = null
+        NotificationManagerCompat.from(this).cancel(FALLBACK_ID)
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        releasePlayback()
+        if (!fallbackActive) _current.value = null // the fallback notification keeps ringing; keep the page bar
+        scope.cancel()
+    }
+
+    companion object {
+        private const val ACTION_START = "com.perch.timer.RING_START"
+        private const val ACTION_STOP = "com.perch.timer.RING_STOP"
+        private const val ACTION_SNOOZE = "com.perch.timer.RING_SNOOZE"
+        private const val CHANNEL_RING = "alarm_ring"
+        private const val CHANNEL_FALLBACK = "alarm_ring_fallback"
+        private const val NOTIFICATION_ID = 1001
+        private const val FALLBACK_ID = 1002
+        private const val AUTO_STOP_MS = 10 * 60_000L
+
+        private val ALARM_ATTRS: AudioAttributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+
+        private val _current = MutableStateFlow<Ring?>(null)
+
+        /** What is ringing now, or null. RingingActivity finishes when this becomes null. */
+        val current: StateFlow<Ring?> = _current.asStateFlow()
+
+        fun start(context: Context, ring: Ring) {
+            val i = Intent(context, RingService::class.java).setAction(ACTION_START)
+                .putExtra(EXTRA_LABEL, ring.label).putExtra(EXTRA_SOUND, ring.soundUri)
+            try {
+                ContextCompat.startForegroundService(context, i)
+            } catch (e: Exception) {
+                PerchLog.e(TAG, "ring service blocked, using fallback notification", e)
+                _current.value = ring
+                fallback(context, ring)
+            }
+        }
+
+        fun stop(context: Context) = context.startService(Intent(context, RingService::class.java).setAction(ACTION_STOP))
+        fun snooze(context: Context) = context.startService(Intent(context, RingService::class.java).setAction(ACTION_SNOOZE))
+
+        /** Last resort: an insistent notification whose channel itself plays the default alarm sound. */
+        @SuppressLint("MissingPermission")
+        private fun fallback(context: Context, ring: Ring) {
+            try {
+                ensureChannels(context)
+                val n = notification(context, ring, CHANNEL_FALLBACK).apply { flags = flags or Notification.FLAG_INSISTENT }
+                NotificationManagerCompat.from(context).notify(FALLBACK_ID, n)
+            } catch (e: Exception) {
+                PerchLog.e(TAG, "fallback notification failed", e)
+            }
+        }
+
+        private fun ensureChannels(context: Context) {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_RING, "Ringing alarms", NotificationManager.IMPORTANCE_HIGH).apply {
+                    setSound(null, null) // the service plays the sound
+                    enableVibration(false) // and vibrates
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                },
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_FALLBACK, "Ringing alarms (fallback)", NotificationManager.IMPORTANCE_HIGH).apply {
+                    setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM), ALARM_ATTRS)
+                    enableVibration(true)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                },
+            )
+        }
+
+        private fun notification(context: Context, ring: Ring, channel: String): Notification {
+            val open = PendingIntent.getActivity(
+                context, 0,
+                Intent(context, RingingActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            fun action(a: String, rc: Int) = PendingIntent.getService(
+                context, rc, Intent(context, RingService::class.java).setAction(a), PendingIntent.FLAG_IMMUTABLE,
+            )
+            return NotificationCompat.Builder(context, channel)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                .setContentTitle(ring.label)
+                .setContentText("Ringing")
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setOngoing(true)
+                .setFullScreenIntent(open, true)
+                .setContentIntent(open)
+                .setDeleteIntent(action(ACTION_STOP, 3))
+                .setTimeoutAfter(AUTO_STOP_MS) // only matters for the fallback; the service removes its own
+                .addAction(0, "Snooze 5 min", action(ACTION_SNOOZE, 1))
+                .addAction(0, "Stop", action(ACTION_STOP, 2))
+                .build()
+        }
+    }
+}
