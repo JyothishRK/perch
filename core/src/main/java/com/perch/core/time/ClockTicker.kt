@@ -1,0 +1,55 @@
+package com.perch.core.time
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.time.ZonedDateTime
+import java.time.temporal.ChronoUnit
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Current wall-clock time truncated to the minute. Emits on each minute boundary and
+ * immediately on time / time-zone changes. Lives for the whole process.
+ */
+@Singleton
+class ClockTicker @Inject constructor(@ApplicationContext context: Context) {
+    private val _now = MutableStateFlow(currentMinute())
+    val now: StateFlow<ZonedDateTime> = _now.asStateFlow()
+
+    init {
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) { _now.value = currentMinute() }
+        }
+        // System broadcasts still reach NOT_EXPORTED receivers.
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+
+        // TIME_TICK can lag a few seconds; this loop lands on the boundary itself.
+        CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+            while (true) {
+                val now = ZonedDateTime.now()
+                val next = now.truncatedTo(ChronoUnit.MINUTES).plusMinutes(1)
+                delay(ChronoUnit.MILLIS.between(now, next) + 5)
+                _now.value = currentMinute()
+            }
+        }
+    }
+
+    private fun currentMinute(): ZonedDateTime = ZonedDateTime.now().truncatedTo(ChronoUnit.MINUTES)
+}

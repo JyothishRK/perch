@@ -1,0 +1,90 @@
+package com.perch.core.settings
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import java.time.LocalTime
+import javax.inject.Inject
+import javax.inject.Singleton
+
+enum class PhotoSource { LOCAL_FOLDER, AMBIENT }
+
+private val Context.settingsDataStore by preferencesDataStore("settings")
+
+/** All non-secret app settings. Secrets go in [com.perch.core.secret.SecretStore]. */
+@Singleton
+class SettingsRepository internal constructor(private val store: DataStore<Preferences>) {
+    @Inject constructor(@ApplicationContext context: Context) : this(context.settingsDataStore)
+
+    private object K {
+        val lastPage = intPreferencesKey("last_page")
+        val claudeEnabled = booleanPreferencesKey("claude_enabled")
+        val photoSource = stringPreferencesKey("photo_source")
+        val photoFolderUri = stringPreferencesKey("photo_folder_uri")
+        val photoIntervalSec = intPreferencesKey("photo_interval_sec")
+        val photoShuffle = booleanPreferencesKey("photo_shuffle")
+        val alarmSoundUri = stringPreferencesKey("alarm_sound_uri")
+        val nightStart = intPreferencesKey("night_start_min")
+        val nightEnd = intPreferencesKey("night_end_min")
+        val nightDimEnabled = booleanPreferencesKey("night_dim_enabled")
+        val claudeOrgUuid = stringPreferencesKey("claude_org_uuid")
+        val claudePlanName = stringPreferencesKey("claude_plan_name")
+    }
+
+    private fun <T> read(f: (Preferences) -> T): Flow<T> = store.data.map(f).distinctUntilChanged()
+    private suspend fun <T> write(key: Preferences.Key<T>, value: T?) {
+        store.edit { if (value == null) it.remove(key) else it[key] = value }
+    }
+
+    val lastPage: Flow<Int> = read { it[K.lastPage] ?: 0 }
+    suspend fun setLastPage(value: Int) = write(K.lastPage, value)
+
+    val claudeEnabled: Flow<Boolean> = read { it[K.claudeEnabled] ?: false }
+    suspend fun setClaudeEnabled(value: Boolean) = write(K.claudeEnabled, value)
+
+    val photoSource: Flow<PhotoSource> =
+        read { p -> PhotoSource.entries.firstOrNull { it.name == p[K.photoSource] } ?: PhotoSource.LOCAL_FOLDER }
+    suspend fun setPhotoSource(value: PhotoSource) = write(K.photoSource, value.name)
+
+    /** SAF tree URI of the picked folder; null = default Pictures/Perch. */
+    val photoFolderUri: Flow<String?> = read { it[K.photoFolderUri] }
+    suspend fun setPhotoFolderUri(value: String?) = write(K.photoFolderUri, value)
+
+    val photoIntervalSec: Flow<Int> = read { (it[K.photoIntervalSec] ?: 30).coerceIn(PHOTO_INTERVAL_RANGE) }
+    suspend fun setPhotoIntervalSec(value: Int) = write(K.photoIntervalSec, value.coerceIn(PHOTO_INTERVAL_RANGE))
+
+    val photoShuffle: Flow<Boolean> = read { it[K.photoShuffle] ?: true }
+    suspend fun setPhotoShuffle(value: Boolean) = write(K.photoShuffle, value)
+
+    /** null = system default alarm ringtone (RingtoneManager.TYPE_ALARM). */
+    val alarmSoundUri: Flow<String?> = read { it[K.alarmSoundUri] }
+    suspend fun setAlarmSoundUri(value: String?) = write(K.alarmSoundUri, value)
+
+    val nightStart: Flow<LocalTime> = read { LocalTime.ofSecondOfDay((it[K.nightStart] ?: 23 * 60) * 60L) }
+    suspend fun setNightStart(value: LocalTime) = write(K.nightStart, value.hour * 60 + value.minute)
+
+    val nightEnd: Flow<LocalTime> = read { LocalTime.ofSecondOfDay((it[K.nightEnd] ?: 7 * 60) * 60L) }
+    suspend fun setNightEnd(value: LocalTime) = write(K.nightEnd, value.hour * 60 + value.minute)
+
+    val nightDimEnabled: Flow<Boolean> = read { it[K.nightDimEnabled] ?: true }
+    suspend fun setNightDimEnabled(value: Boolean) = write(K.nightDimEnabled, value)
+
+    val claudeOrgUuid: Flow<String?> = read { it[K.claudeOrgUuid] }
+    suspend fun setClaudeOrgUuid(value: String?) = write(K.claudeOrgUuid, value)
+
+    val claudePlanName: Flow<String?> = read { it[K.claudePlanName] }
+    suspend fun setClaudePlanName(value: String?) = write(K.claudePlanName, value)
+
+    companion object {
+        val PHOTO_INTERVAL_RANGE = 10..600
+    }
+}
