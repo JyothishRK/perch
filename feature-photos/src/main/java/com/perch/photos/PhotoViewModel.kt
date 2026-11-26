@@ -21,21 +21,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 sealed interface PhotoUiState {
     data object Loading : PhotoUiState
-    data class Empty(val noPermission: Boolean) : PhotoUiState
+    data class Empty(val noPermission: Boolean, val google: Boolean = false) : PhotoUiState
     data class Showing(val photo: Photo) : PhotoUiState
 }
 
@@ -54,13 +51,10 @@ class PhotoViewModel @Inject constructor(
     private val settings: SettingsRepository,
     visibility: PageVisibility,
     val clock: ClockTicker,
+    val google: GooglePhotosRepository,
 ) : ViewModel() {
     private val _state = MutableStateFlow<PhotoUiState>(PhotoUiState.Loading)
     val state: StateFlow<PhotoUiState> = _state.asStateFlow()
-
-    /** Google Photos is not built yet: show a note and use the local folder. */
-    val ambientSelected: StateFlow<Boolean> = settings.photoSource.map { it == PhotoSource.AMBIENT }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     private val resumed = MutableStateFlow(false)
     private val reload = MutableStateFlow(0)
@@ -72,19 +66,23 @@ class PhotoViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            combine(settings.photoFolderUri, settings.photoShuffle, reload) { uri, shuffle, _ -> uri to shuffle }
-                .collectLatest { (uri, shuffle) ->
-                    if (uri == null && ContextCompat.checkSelfPermission(app, readImagesPermission) != PackageManager.PERMISSION_GRANTED) {
+            // google.library changes as an import lands photos, so the frame picks them up.
+            combine(settings.photoSource, settings.photoFolderUri, settings.photoShuffle, reload, google.library) { src, uri, shuffle, _, _ ->
+                Triple(src == PhotoSource.AMBIENT, uri, shuffle)
+            }
+                .collectLatest { (fromGoogle, uri, shuffle) ->
+                    if (!fromGoogle && uri == null && ContextCompat.checkSelfPermission(app, readImagesPermission) != PackageManager.PERMISSION_GRANTED) {
                         _state.value = PhotoUiState.Empty(noPermission = true)
                         return@collectLatest
                     }
                     photos = withContext(Dispatchers.IO) {
-                        runCatching { LocalFolderProvider(app, uri).list() }
+                        val provider = if (fromGoogle) GooglePhotosProvider(google.dir) else LocalFolderProvider(app, uri)
+                        runCatching { provider.list() }
                             .onFailure { PerchLog.w("Photos", "list failed", it) }
                             .getOrDefault(emptyList())
                     }
                     if (photos.isEmpty()) {
-                        _state.value = PhotoUiState.Empty(noPermission = false)
+                        _state.value = PhotoUiState.Empty(noPermission = false, google = fromGoogle)
                         return@collectLatest
                     }
                     val r = PhotoRotation(photos.size, shuffle).also { rotation = it }

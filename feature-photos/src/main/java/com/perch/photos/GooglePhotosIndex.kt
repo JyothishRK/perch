@@ -1,0 +1,106 @@
+package com.perch.photos
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import java.io.File
+import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.Period
+
+/** A photo downloaded from Google Photos into filesDir/gphotos/<id>.jpg. */
+internal data class GPhoto(val id: String, val createTime: String?, val filename: String?) {
+    val takenMillis: Long? get() = createTime?.let { runCatching { OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() }
+}
+
+/** One item from GET v1/mediaItems. [baseUrl] expires after ~60 min. */
+internal data class PickedItem(val id: String, val createTime: String?, val isPhoto: Boolean, val baseUrl: String?, val filename: String?)
+
+internal data class PickerSession(val id: String, val pickerUri: String?, val mediaItemsSet: Boolean, val pollIntervalMs: Long?, val timeoutInMs: Long?)
+
+private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
+
+/** Protobuf duration: "3.5s" -> 3500. */
+internal fun parseDurationMs(s: String?): Long? = s?.removeSuffix("s")?.toDoubleOrNull()?.let { (it * 1000).toLong() }
+
+internal fun parseSession(body: String): PickerSession {
+    val o = json.parseToJsonElement(body).jsonObject
+    val poll = o["pollingConfig"] as? JsonObject
+    return PickerSession(
+        id = o.str("id") ?: error("session without id"),
+        pickerUri = o.str("pickerUri"),
+        mediaItemsSet = o.str("mediaItemsSet") == "true",
+        pollIntervalMs = parseDurationMs(poll?.str("pollInterval")),
+        timeoutInMs = parseDurationMs(poll?.str("timeoutIn")),
+    )
+}
+
+/** Returns the page's items and its nextPageToken. */
+internal fun parseMediaItems(body: String): Pair<List<PickedItem>, String?> {
+    val o = json.parseToJsonElement(body).jsonObject
+    val items = (o["mediaItems"] as? JsonArray).orEmpty().mapNotNull { e ->
+        val m = e as? JsonObject ?: return@mapNotNull null
+        val file = m["mediaFile"] as? JsonObject
+        PickedItem(
+            id = m.str("id") ?: return@mapNotNull null,
+            createTime = m.str("createTime"),
+            isPhoto = m.str("type") == "PHOTO",
+            baseUrl = file?.str("baseUrl"),
+            filename = file?.str("filename"),
+        )
+    }
+    return items to o.str("nextPageToken")?.ifEmpty { null }
+}
+
+internal fun parseIndex(text: String): List<GPhoto> = runCatching {
+    (json.parseToJsonElement(text) as JsonArray).mapNotNull { e ->
+        val o = e as? JsonObject ?: return@mapNotNull null
+        GPhoto(o.str("id") ?: return@mapNotNull null, o.str("createTime"), o.str("filename"))
+    }
+}.getOrDefault(emptyList())
+
+internal fun indexToJson(photos: List<GPhoto>): String = buildJsonArray {
+    photos.forEach { p -> add(buildJsonObject { put("id", p.id); put("createTime", p.createTime); put("filename", p.filename) }) }
+}.toString()
+
+/** Photo items not already downloaded, deduplicated by id, in picked order. */
+internal fun itemsToDownload(picked: List<PickedItem>, have: Set<String>): List<PickedItem> =
+    picked.filter { it.isPhoto && it.baseUrl != null && it.id !in have }.distinctBy { it.id }
+
+/** Ids become file names: keep them filesystem-safe. */
+internal fun safeId(id: String): String = id.replace(Regex("[^A-Za-z0-9_-]"), "_")
+
+/** "5 years ago", "1 year ago", "3 months ago", or "This month". */
+internal fun agoLabel(taken: LocalDate, today: LocalDate): String {
+    val p = Period.between(taken, today)
+    return when {
+        p.years >= 1 -> if (p.years == 1) "1 year ago" else "${p.years} years ago"
+        p.months >= 1 -> if (p.months == 1) "1 month ago" else "${p.months} months ago"
+        else -> "This month"
+    }
+}
+
+/** Reads filesDir/gphotos/index.json; only entries whose file exists. Blocking IO. */
+class GooglePhotosProvider(private val dir: File) : PhotoProvider {
+    override suspend fun list(): List<Photo> = readIndex(dir).mapNotNull { p ->
+        val f = File(dir, "${safeId(p.id)}.jpg")
+        if (f.exists()) Photo("file://${f.absolutePath}", p.takenMillis) else null
+    }
+}
+
+internal fun readIndex(dir: File): List<GPhoto> = File(dir, "index.json").takeIf { it.exists() }?.let { parseIndex(it.readText()) }.orEmpty()
+
+internal fun writeIndex(dir: File, photos: List<GPhoto>) {
+    dir.mkdirs()
+    val tmp = File(dir, "index.json.tmp")
+    tmp.writeText(indexToJson(photos))
+    tmp.renameTo(File(dir, "index.json"))
+}

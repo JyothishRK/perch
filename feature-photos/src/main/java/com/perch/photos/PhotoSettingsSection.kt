@@ -1,9 +1,19 @@
 package com.perch.photos
 
+import android.app.Activity
 import android.content.Context
 import android.net.Uri
+import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,6 +47,7 @@ import javax.inject.Inject
 class PhotoSettingsViewModel @Inject constructor(
     @ApplicationContext private val app: Context,
     val settings: SettingsRepository,
+    val google: GooglePhotosRepository,
 ) : ViewModel() {
     fun pick(uri: Uri) { viewModelScope.launch { settings.saveFolder(app, uri) } }
     fun useDefaultFolder() { viewModelScope.launch { settings.setPhotoFolderUri(null) } }
@@ -54,6 +65,7 @@ fun PhotoSettingsSection(vm: PhotoSettingsViewModel = hiltViewModel()) {
     val interval by s.photoIntervalSec.collectAsStateWithLifecycle(30)
     val shuffle by s.photoShuffle.collectAsStateWithLifecycle(true)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let(vm::pick) }
+    val addFromGoogle = rememberGooglePhotosImport(vm.google)
     var sliding by remember { mutableStateOf<Float?>(null) }
     val shownSec = sliding?.toInt() ?: interval
 
@@ -65,11 +77,12 @@ fun PhotoSettingsSection(vm: PhotoSettingsViewModel = hiltViewModel()) {
             Text("Local folder")
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(false, {}, enabled = false)
-            Text("Google Photos · coming later", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            RadioButton(source == PhotoSource.AMBIENT, { vm.setSource(PhotoSource.AMBIENT) })
+            Text("Google Photos")
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (source == PhotoSource.AMBIENT) GoogleSection(vm.google, addFromGoogle)
+        else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton({ picker.launch(null) }) { Text("Pick folder") }
             Text(folderLabel(folder), color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (folder != null) OutlinedButton({ vm.useDefaultFolder() }) { Text("Use Pictures/Perch") }
@@ -94,3 +107,58 @@ internal fun formatInterval(sec: Int): String = if (sec < 60) "$sec s" else "${s
 
 private fun folderLabel(uri: String?): String =
     if (uri == null) "Pictures/Perch" else runCatching { android.provider.DocumentsContract.getTreeDocumentId(Uri.parse(uri)).substringAfterLast(':') }.getOrNull().orEmpty().ifEmpty { "Selected folder" }
+
+@Composable
+private fun GoogleSection(google: GooglePhotosRepository, addFromGoogle: () -> Unit) {
+    val context = LocalContext.current
+    val status by google.status.collectAsStateWithLifecycle()
+    val library by google.library.collectAsStateWithLifecycle()
+    var confirmRemove by remember { mutableStateOf(false) }
+
+    Text(
+        "${library.count} photos downloaded · ${Formatter.formatShortFileSize(context, library.bytes)}",
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (status.running) OutlinedButton(google::cancelImport) { Text("Stop") }
+        else Button(addFromGoogle) { Text("Add photos from Google Photos") }
+        if (library.count > 0 && !status.running) OutlinedButton({ confirmRemove = true }) { Text("Remove all downloaded photos") }
+    }
+    status.message?.let {
+        Text(it, color = if (status.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Text(
+        "Pick up to 2,000 photos at a time. They're saved on this phone, so they keep showing offline.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (confirmRemove) AlertDialog(
+        onDismissRequest = { confirmRemove = false },
+        title = { Text("Remove ${library.count} photos?") },
+        text = { Text("This deletes the copies on this phone. Your Google Photos library isn't touched.") },
+        confirmButton = { TextButton({ confirmRemove = false; google.removeAll() }) { Text("Remove") } },
+        dismissButton = { TextButton({ confirmRemove = false }) { Text("Cancel") } },
+    )
+}
+
+/** Authorizes (showing Google's account chooser/consent when needed), then starts the picker import. */
+@Composable
+internal fun rememberGooglePhotosImport(google: GooglePhotosRepository): () -> Unit {
+    val scope = rememberCoroutineScope()
+    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        if (r.resultCode == Activity.RESULT_OK) google.startImport()
+        else google.reportError("Google sign-in was cancelled or access wasn't allowed.")
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { google.onResumed() }
+    return remember(google) {
+        {
+            scope.launch {
+                when (val a = google.authorize()) {
+                    GooglePhotosRepository.Auth.Granted -> google.startImport()
+                    is GooglePhotosRepository.Auth.NeedsConsent -> consent.launch(IntentSenderRequest.Builder(a.intent).build())
+                    is GooglePhotosRepository.Auth.Failed -> google.reportError(a.message)
+                }
+            }
+        }
+    }
+}

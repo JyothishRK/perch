@@ -1,0 +1,291 @@
+package com.perch.photos
+
+import android.app.PendingIntent
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.AuthorizationResult
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
+import com.google.android.gms.common.api.Scope
+import com.google.android.gms.tasks.Task
+import com.perch.core.log.PerchLog
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+/**
+ * Google Photos via the Picker API: the user picks photos in Google's picker, we download them into
+ * filesDir/gphotos (baseUrls expire, files don't). Runs in its own scope so leaving the screen doesn't stop it.
+ * Tokens stay in memory only and are never logged.
+ */
+@Singleton
+class GooglePhotosRepository @Inject constructor(@ApplicationContext private val app: Context) {
+    data class Status(val running: Boolean = false, val message: String? = null, val isError: Boolean = false)
+    data class Library(val count: Int = 0, val bytes: Long = 0)
+
+    sealed interface Auth {
+        data object Granted : Auth
+        class NeedsConsent(val intent: PendingIntent) : Auth
+        class Failed(val message: String) : Auth
+    }
+
+    private class ImportError(message: String) : Exception(message)
+
+    internal val dir = File(app.filesDir, "gphotos")
+    private val client = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val nudge = Channel<Unit>(Channel.CONFLATED)
+    private var job: Job? = null
+    @Volatile private var token: String? = null
+    @Volatile private var tokenAt = 0L
+
+    private val _status = MutableStateFlow(Status())
+    val status: StateFlow<Status> = _status.asStateFlow()
+    private val _library = MutableStateFlow(Library())
+    val library: StateFlow<Library> = _library.asStateFlow()
+
+    init { scope.launch { refreshLibrary() } }
+
+    /** Interactive step, called from the UI: returns a consent PendingIntent when Google needs to ask. */
+    suspend fun authorize(): Auth {
+        if (GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(app) != ConnectionResult.SUCCESS) {
+            return Auth.Failed("Google Play services is missing or out of date on this phone, so Google Photos can't connect.")
+        }
+        return try {
+            val r = requestAuthorization()
+            val pi = r.pendingIntent
+            if (r.hasResolution() && pi != null) Auth.NeedsConsent(pi) else { remember(r); Auth.Granted }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Auth.Failed(authMessage(e))
+        }
+    }
+
+    fun startImport() {
+        if (job?.isActive == true) return
+        job = scope.launch { runImport() }
+    }
+
+    fun cancelImport() { job?.cancel() }
+
+    fun reportError(message: String) { _status.value = Status(message = message, isError = true) }
+
+    /** Called when the app comes back to the foreground: polls the picker session right away. */
+    fun onResumed() { nudge.trySend(Unit) }
+
+    fun removeAll() {
+        val running = job
+        running?.cancel()
+        scope.launch {
+            running?.join()
+            dir.deleteRecursively()
+            refreshLibrary()
+            _status.value = Status(message = "Removed all downloaded photos.")
+        }
+    }
+
+    private suspend fun runImport() {
+        val have = readIndex(dir).toMutableList()
+        var added = 0
+        var failed = 0
+        var sessionId: String? = null
+        try {
+            status("Opening Google Photos…")
+            val session = parseSession(call("POST", "$API/sessions", "{}".toRequestBody(JSON)))
+            sessionId = session.id
+            openPicker(session.pickerUri ?: throw ImportError("Google Photos didn't return a picker link."))
+            status("Pick up to 2,000 photos in Google Photos, tap Done, then come back to Perch.")
+            waitForPick(session)
+
+            status("Getting the list of picked photos…")
+            val todo = itemsToDownload(listPicked(session.id), have.map { it.id }.toSet())
+            dir.mkdirs()
+            todo.forEachIndexed { i, item ->
+                status("Downloading ${i + 1} of ${todo.size}")
+                if (download(item)) {
+                    have += GPhoto(item.id, item.createTime, item.filename)
+                    added++
+                    if (added % 20 == 0) { writeIndex(dir, have); refreshLibrary() }
+                } else failed++
+            }
+            val skip = if (failed > 0) " $failed couldn't be downloaded." else ""
+            _status.value = Status(message = if (todo.isEmpty()) "No new photos to add." else "Added $added photos.$skip")
+        } catch (e: CancellationException) {
+            _status.value = Status(message = if (added > 0) "Stopped. Kept $added photos." else null)
+            throw e
+        } catch (e: ImportError) {
+            fail(e.message.orEmpty(), added)
+        } catch (e: IOException) {
+            fail("Network problem talking to Google Photos.", added)
+        } catch (e: Exception) {
+            PerchLog.w(TAG, "import failed", e)
+            fail("Google Photos import failed (${e.javaClass.simpleName}).", added)
+        } finally {
+            withContext(NonCancellable) {
+                if (added > 0) writeIndex(dir, have)
+                refreshLibrary()
+                sessionId?.let { id -> runCatching { call("DELETE", "$API/sessions/$id") } }
+            }
+        }
+    }
+
+    private suspend fun waitForPick(first: PickerSession) {
+        var s = first
+        var deadline = System.currentTimeMillis() + (s.timeoutInMs ?: DEFAULT_TIMEOUT_MS)
+        while (!s.mediaItemsSet) {
+            if (System.currentTimeMillis() >= deadline || s.timeoutInMs == 0L) {
+                throw ImportError("Timed out waiting for your pick. Tap Add photos to try again.")
+            }
+            // ponytail: polls while backgrounded too (the user is in the browser); a resume nudge polls at once.
+            withTimeoutOrNull(s.pollIntervalMs ?: DEFAULT_POLL_MS) { nudge.receive() }
+            s = parseSession(call("GET", "$API/sessions/${s.id}"))
+            s.timeoutInMs?.let { deadline = System.currentTimeMillis() + it }
+        }
+    }
+
+    private suspend fun listPicked(sessionId: String): List<PickedItem> {
+        val out = ArrayList<PickedItem>()
+        var page: String? = null
+        do {
+            val url = "$API/mediaItems?sessionId=${Uri.encode(sessionId)}&pageSize=100" + (page?.let { "&pageToken=${Uri.encode(it)}" } ?: "")
+            val (items, next) = parseMediaItems(call("GET", url))
+            out += items
+            page = next
+        } while (page != null)
+        return out
+    }
+
+    /** False for a per-item failure (skipped); throws for auth/network problems that stop the import. */
+    private suspend fun download(item: PickedItem): Boolean {
+        val target = File(dir, "${safeId(item.id)}.jpg")
+        if (target.exists()) return true
+        val req = Request.Builder().url("${item.baseUrl}=w2048-h2048").header("Authorization", "Bearer ${token()}").build()
+        client.newCall(req).execute().use { r ->
+            if (r.code == 401 || r.code == 403) throw ImportError(httpMessage(r.code))
+            if (!r.isSuccessful) { PerchLog.w(TAG, "download HTTP ${r.code}"); return false }
+            val tmp = File(dir, "${safeId(item.id)}.part")
+            tmp.outputStream().use { r.body.byteStream().copyTo(it) }
+            return tmp.renameTo(target)
+        }
+    }
+
+    private suspend fun call(method: String, url: String, body: RequestBody? = null): String {
+        val req = Request.Builder().url(url).header("Authorization", "Bearer ${token()}").method(method, body).build()
+        client.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) {
+                PerchLog.w(TAG, "$method ${url.substringBefore('?').substringAfter(API)} HTTP ${r.code}")
+                throw ImportError(httpMessage(r.code))
+            }
+            return r.body.string()
+        }
+    }
+
+    private fun httpMessage(code: Int) = when (code) {
+        401 -> "Google sign-in expired. Tap Add photos again."
+        403 -> "Google refused access (403). In Google Cloud, check that the Photos Picker API is enabled and that your " +
+            "Google account is listed as a test user on the OAuth consent screen."
+        429 -> "Google Photos is rate limiting. Try again in a few minutes."
+        else -> "Google Photos returned an error ($code)."
+    }
+
+    /** Silent re-authorization; GMS hands back a fresh access token once consent was given. */
+    private suspend fun token(): String {
+        token?.takeIf { System.currentTimeMillis() - tokenAt < TOKEN_REUSE_MS }?.let { return it }
+        val r = try {
+            requestAuthorization()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw ImportError(authMessage(e))
+        }
+        if (r.hasResolution()) throw ImportError("Google needs you to sign in again. Tap Add photos.")
+        remember(r)
+        return token ?: throw ImportError("Google didn't return an access token.")
+    }
+
+    private fun remember(r: AuthorizationResult) {
+        r.accessToken?.let { token = it; tokenAt = System.currentTimeMillis() }
+    }
+
+    private suspend fun requestAuthorization(): AuthorizationResult = withContext(Dispatchers.Main) {
+        val request = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(SCOPE))).build()
+        Identity.getAuthorizationClient(app).authorize(request).await()
+    }
+
+    private fun openPicker(uri: String) {
+        try {
+            app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$uri/autoclose")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: ActivityNotFoundException) {
+            throw ImportError("No browser found to open Google Photos.")
+        }
+    }
+
+    private fun status(message: String) { _status.value = Status(running = true, message = message) }
+
+    private fun fail(message: String, kept: Int) {
+        _status.value = Status(message = message + if (kept > 0) " Kept $kept photos." else "", isError = true)
+    }
+
+    private fun refreshLibrary() {
+        val ids = readIndex(dir).map { safeId(it.id) }.toSet()
+        val files = dir.listFiles().orEmpty().filter { it.extension == "jpg" && it.nameWithoutExtension in ids }
+        _library.value = Library(files.size, files.sumOf { it.length() })
+    }
+
+    companion object {
+        const val SCOPE = "https://www.googleapis.com/auth/photospicker.mediaitems.readonly"
+        private const val API = "https://photospicker.googleapis.com/v1"
+        private const val TAG = "GooglePhotos"
+        private const val DEFAULT_POLL_MS = 5_000L
+        private const val DEFAULT_TIMEOUT_MS = 30 * 60_000L
+        private const val TOKEN_REUSE_MS = 10 * 60_000L
+        private val JSON = "application/json".toMediaType()
+
+        internal fun authMessage(e: Exception): String = when ((e as? ApiException)?.statusCode) {
+            CommonStatusCodes.DEVELOPER_ERROR ->
+                "Google sign-in isn't set up for this app. In Google Cloud, create an OAuth client of type Android " +
+                    "for package com.perch.app with this app's SHA-1, and enable the Photos Picker API."
+            CommonStatusCodes.NETWORK_ERROR -> "No network connection to Google."
+            CommonStatusCodes.CANCELED -> "Google sign-in was cancelled."
+            null -> "Google sign-in failed (${e.javaClass.simpleName})."
+            else -> "Google sign-in failed (code ${(e as ApiException).statusCode})."
+        }
+    }
+}
+
+private suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { c ->
+    addOnSuccessListener { c.resume(it) }
+    addOnFailureListener { c.resumeWithException(it) }
+    addOnCanceledListener { c.cancel() }
+}
