@@ -1,0 +1,51 @@
+package com.perch.app.settings
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.perch.core.settings.SettingsRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.time.LocalTime
+import javax.inject.Inject
+
+data class SettingsState(
+    val alarmSoundUri: String?,
+    val nightDimEnabled: Boolean,
+    val nightStart: LocalTime,
+    val nightEnd: LocalTime,
+)
+
+@HiltViewModel
+class SettingsViewModel @Inject constructor(private val repo: SettingsRepository) : ViewModel() {
+    val state: StateFlow<SettingsState> = combine(
+        repo.alarmSoundUri,
+        repo.nightDimEnabled,
+        repo.nightStart,
+        repo.nightEnd,
+    ) { alarm, dim, start, end -> SettingsState(alarm, dim, start, end) }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            SettingsState(null, true, LocalTime.of(23, 0), LocalTime.of(7, 0)),
+        )
+
+    fun setAlarmSoundUri(uri: String?) {
+        viewModelScope.launch { repo.setAlarmSoundUri(uri) }
+    }
+
+    fun setNightDimEnabled(on: Boolean) {
+        viewModelScope.launch { repo.setNightDimEnabled(on) }
+    }
+
+    fun setNightStart(time: LocalTime) {
+        viewModelScope.launch { repo.setNightStart(time) }
+    }
+
+    fun setNightEnd(time: LocalTime) {
+        viewModelScope.launch { repo.setNightEnd(time) }
+    }
+}

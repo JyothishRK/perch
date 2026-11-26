@@ -1,0 +1,125 @@
+package com.perch.app
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.perch.claude.ClaudeUsagePage
+import com.perch.clock.ClockPage
+import com.perch.core.pages.Page
+import com.perch.core.pages.PageVisibility
+import com.perch.core.settings.SettingsRepository
+import com.perch.core.time.ClockTicker
+import com.perch.core.ui.PerchTheme
+import com.perch.media.NowPlayingPage
+import com.perch.photos.PhotoFramePage
+import com.perch.timer.TimerPage
+import kotlin.random.Random
+
+/** Root composable: theme (night), burn-in shift, pager, dots, settings overlay. [initialPage] is read before first frame. */
+@Composable
+fun PerchShell(
+    initialPage: Int,
+    settings: SettingsRepository,
+    ticker: ClockTicker,
+    pageVisibility: PageVisibility,
+    night: Boolean,
+) {
+    val pagerState = rememberPagerState(initialPage = initialPage.coerceIn(0, Page.entries.lastIndex)) { Page.entries.size }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }.collect {
+            pageVisibility.setCurrent(it)
+            settings.setLastPage(it)
+        }
+    }
+
+    // Burn-in: slow random walk, one step a minute.
+    var shift by remember { mutableStateOf(0 to 0) }
+    val now by ticker.now.collectAsStateWithLifecycle()
+    LaunchedEffect(now) { shift = burnInStep(shift.first, shift.second, Random) }
+
+    PerchTheme(night = night) {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            Box(Modifier.fillMaxSize().offset { IntOffset(shift.first, shift.second) }) {
+                if (showSettings) {
+                    SettingsScreen(onClose = { showSettings = false })
+                } else {
+                    Pager(pagerState, onLongPress = { showSettings = true })
+                    PageDots(pagerState, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp))
+                    Text(
+                        "⚙",
+                        fontSize = 22.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).alpha(0.4f)
+                            .clickable { showSettings = true }.padding(8.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Pager(state: PagerState, onLongPress: () -> Unit) {
+    HorizontalPager(
+        state = state,
+        modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onLongPress = { onLongPress() }) },
+    ) { index ->
+        when (Page.entries[index]) {
+            Page.CLOCK -> ClockPage()
+            Page.TIMER -> TimerPage()
+            Page.MEDIA -> NowPlayingPage()
+            Page.CLAUDE -> ClaudeUsagePage()
+            Page.PHOTOS -> PhotoFramePage()
+        }
+    }
+}
+
+@Composable
+private fun PageDots(state: PagerState, modifier: Modifier) {
+    Row(modifier, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+        repeat(Page.entries.size) { i ->
+            val active = state.targetPage == i
+            val w by animateDpAsState(if (active) 28.dp else 8.dp, label = "dotW")
+            val c by animateColorAsState(
+                if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                label = "dotC",
+            )
+            Box(Modifier.width(w).height(8.dp).clip(CircleShape).background(c))
+        }
+    }
+}

@@ -20,6 +20,8 @@
 
     <application
         android:name=".PerchApp"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:label="Perch"
         android:theme="@style/Theme.Perch"
         android:supportsRtl="true">

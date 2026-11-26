@@ -1,69 +1,87 @@
 package com.perch.app
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
-import com.perch.claude.ClaudeUsagePage
-import com.perch.clock.ClockPage
-import com.perch.core.pages.Page
+import androidx.compose.runtime.LaunchedEffect
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.runtime.collectAsState
 import com.perch.core.pages.PageVisibility
-import com.perch.core.ui.PerchTheme
-import com.perch.media.NowPlayingPage
-import com.perch.photos.PhotoFramePage
-import com.perch.timer.TimerPage
+import com.perch.core.settings.SettingsRepository
+import com.perch.core.time.ClockTicker
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     @Inject lateinit var pageVisibility: PageVisibility
+    @Inject lateinit var settings: SettingsRepository
+    @Inject lateinit var ticker: ClockTicker
+
+    private val powerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) = applyKeepOn(i.action == Intent.ACTION_POWER_CONNECTED)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+        // ponytail: one tiny DataStore read on the main thread so the saved page is there on frame 1.
+        val initial = runBlocking { settings.lastPage.first() }
         setContent {
-            PerchTheme {
-                var showSettings by rememberSaveable { mutableStateOf(false) }
-                if (showSettings) {
-                    SettingsScreen(onClose = { showSettings = false })
-                } else {
-                    PerchPager(pageVisibility, onLongPress = { showSettings = true })
-                }
-            }
+            val night = nightState()
+            LaunchedEffect(night) { setBrightness(if (night) NIGHT_BRIGHTNESS else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) }
+            PerchShell(initial, settings, ticker, pageVisibility, night)
         }
     }
-}
 
-@Composable
-private fun PerchPager(pageVisibility: PageVisibility, onLongPress: () -> Unit) {
-    val pagerState = rememberPagerState(initialPage = pageVisibility.current.value) { Page.entries.size }
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }.collect(pageVisibility::setCurrent)
+    @androidx.compose.runtime.Composable
+    private fun nightState(): Boolean {
+        val now by ticker.now.collectAsState()
+        val start by settings.nightStart.collectAsState(initial = java.time.LocalTime.of(23, 0))
+        val end by settings.nightEnd.collectAsState(initial = java.time.LocalTime.of(7, 0))
+        val enabled by settings.nightDimEnabled.collectAsState(initial = true)
+        return enabled && isNight(now.toLocalTime(), start, end)
     }
-    HorizontalPager(
-        state = pagerState,
-        modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onLongPress = { onLongPress() }) },
-    ) { index ->
-        when (Page.entries[index]) {
-            Page.CLOCK -> ClockPage()
-            Page.TIMER -> TimerPage()
-            Page.MEDIA -> NowPlayingPage()
-            Page.CLAUDE -> ClaudeUsagePage()
-            Page.PHOTOS -> PhotoFramePage()
+
+    override fun onStart() {
+        super.onStart()
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
         }
+        registerReceiver(powerReceiver, filter) // system broadcast; no export flag needed
+        val bm = getSystemService(BATTERY_SERVICE) as BatteryManager
+        applyKeepOn(bm.isCharging)
     }
+
+    override fun onStop() {
+        unregisterReceiver(powerReceiver)
+        super.onStop()
+    }
+
+    private fun applyKeepOn(charging: Boolean) {
+        if (charging) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private fun setBrightness(value: Float) {
+        window.attributes = window.attributes.also { it.screenBrightness = value }
+    }
+
+    private companion object { const val NIGHT_BRIGHTNESS = 0.05f }
 }
