@@ -1,15 +1,13 @@
-# compileSdk is 36: AndroidX pinned to the newest releases that still allow it (Compose 1.11 via BOM 2026.06.01,
-# core 1.18, lifecycle 2.10, androidx.hilt 1.3). Newer ones need compileSdk 37.
 [versions]
 agp = "9.5.3"
 kotlin = "2.4.21"
 ksp = "2.3.14"
 hilt = "2.60.1"
-composeBom = "2026.06.01"
+composeBom = "2026.11.01"
 activityCompose = "1.13.0"
-coreKtx = "1.18.0"
-lifecycle = "2.10.0"
-hiltAndroidx = "1.3.0"
+coreKtx = "1.19.1"
+lifecycle = "2.11.1"
+hiltAndroidx = "1.4.0"
 datastore = "1.3.0"
 room = "2.8.5"
 webkit = "1.18.0"

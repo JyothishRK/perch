@@ -20,7 +20,7 @@ Feature modules depend only on `:core`. Dependency versions live in `gradle/libs
 
 ## Build
 
-Requires JDK 21 and the Android SDK (platform 36, build-tools 36.0.0). Point Gradle at the SDK
+Requires JDK 21 and the Android SDK (platform `android-37.2`, build-tools 37.0.0). Point Gradle at the SDK
 in `local.properties` (gitignored):
 
 ```
