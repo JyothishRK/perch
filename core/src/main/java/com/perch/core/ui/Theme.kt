@@ -29,6 +29,7 @@ object PerchColors {
     val NightBackground = Color(0xFF000000)
     val NightOnBackground = Color(0xFF8A6A4C)
     val NightMuted = Color(0xFF5A4736)
+    val NightCoral = Color(0xFFA8503F)
 }
 
 @OptIn(ExperimentalTextApi::class)
@@ -78,11 +79,12 @@ fun PerchTheme(night: Boolean = false, content: @Composable () -> Unit) {
     val colors = if (night) {
         darkColorScheme(
             primary = PerchColors.NightYellow, onPrimary = Color.Black,
-            secondary = PerchColors.NightMuted, tertiary = PerchColors.NightYellow,
+            secondary = PerchColors.NightYellow, onSecondary = Color.Black,
+            tertiary = PerchColors.NightCoral, onTertiary = Color.Black,
             background = PerchColors.NightBackground, onBackground = PerchColors.NightOnBackground,
             surface = PerchColors.NightBackground, onSurface = PerchColors.NightOnBackground,
             surfaceVariant = PerchColors.NightBackground, onSurfaceVariant = PerchColors.NightMuted,
-            outline = PerchColors.NightMuted, error = PerchColors.NightYellow,
+            outline = PerchColors.NightMuted, error = PerchColors.NightCoral,
         )
     } else {
         darkColorScheme(
