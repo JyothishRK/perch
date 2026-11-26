@@ -18,7 +18,6 @@ class ClockViewModel @Inject constructor(ticker: ClockTicker, alarms: AlarmsRead
     val nextAlarm = alarms.nextAlarm.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 }
 
-/** "Alarm 07:30 · in 8 h 12 min" */
 /** "in 8 h 12 min" until [alarm]. */
 fun timeLeftText(alarm: ZonedDateTime, now: ZonedDateTime): String {
     val mins = Duration.between(now, alarm).toMinutes().coerceAtLeast(0)

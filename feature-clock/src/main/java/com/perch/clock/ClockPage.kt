@@ -2,6 +2,8 @@ package com.perch.clock
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,6 +35,7 @@ import com.perch.core.ui.PageScaffold
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 
 private val TimeFormat = DateTimeFormatter.ofPattern("HH:mm")
 
@@ -46,14 +49,7 @@ fun ClockPage(vm: ClockViewModel = hiltViewModel()) {
     val locale = LocalConfiguration.current.locales[0]
     PageScaffold(showCornerClock = false) {
         Row(Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                now.format(TimeFormat),
-                style = NumeralStyle.copy(fontSize = 300.sp, lineHeight = 300.sp, fontWeight = FontWeight.SemiBold),
-                color = accent,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                softWrap = false,
-            )
+            BigTime(now.format(TimeFormat), accent, Modifier.weight(1f).fillMaxHeight())
             Column(Modifier.width(190.dp).fillMaxHeight().padding(vertical = 16.dp), verticalArrangement = Arrangement.SpaceBetween) {
                 val label = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.SemiBold)
                 Text(
@@ -75,6 +71,27 @@ fun ClockPage(vm: ClockViewModel = hiltViewModel()) {
                     }
                 } else {
                     Spacer(Modifier)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * HH:mm sized to the space it gets. Oswald has no tabular figures, so each digit sits in a fixed-width slot
+ * to stop the clock changing width every minute.
+ */
+@Composable
+private fun BigTime(time: String, color: Color, modifier: Modifier) {
+    BoxWithConstraints(modifier, contentAlignment = Alignment.CenterStart) {
+        // Slots: 4 digits at 0.55 em + colon at 0.27 em = 2.47 em wide. Oswald caps are ~1.2 em tall with line box.
+        val sizeDp = minOf(maxWidth / 2.47f, maxHeight / 1.2f)
+        val fontSize = with(LocalDensity.current) { sizeDp.toSp() }
+        val style = NumeralStyle.copy(fontSize = fontSize, lineHeight = fontSize, fontWeight = FontWeight.SemiBold, color = color)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            time.forEach { ch ->
+                Box(Modifier.width(sizeDp * if (ch == ':') 0.27f else 0.55f), contentAlignment = Alignment.Center) {
+                    Text(ch.toString(), style = style, maxLines = 1, softWrap = false)
                 }
             }
         }

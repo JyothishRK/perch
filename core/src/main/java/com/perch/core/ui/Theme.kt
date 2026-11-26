@@ -25,11 +25,11 @@ object PerchColors {
     val Muted = Color(0xFF8E8E93)
 
     // Night: StandBy-style red monochrome, dim, no blue light.
-    val NightRed = Color(0xFFB3261E)
+    val NightRed = Color(0xFFD9443A)
     val NightBackground = Color(0xFF000000)
     val NightSurface = Color(0xFF140605)
-    val NightOnBackground = Color(0xFF8A2A24)
-    val NightMuted = Color(0xFF5A1D19)
+    val NightOnBackground = Color(0xFFA8352C)
+    val NightMuted = Color(0xFF7A2620)
 }
 
 @OptIn(ExperimentalTextApi::class)
