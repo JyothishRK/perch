@@ -18,7 +18,11 @@ android {
     }
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            // ponytail: debug key for personal sideloading; add a real release keystore before any wider sharing
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
     buildFeatures { compose = true }
