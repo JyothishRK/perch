@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.OutlinedButton
+import android.os.Build
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -87,25 +89,46 @@ fun NowPlayingPage() {
             !ui.accessGranted -> Message(
                 "Perch needs notification access to show and control what's playing",
                 "Open settings", vm::openAccessSettings,
+                // Android 13+ blocks this toggle for sideloaded apps until "Allow restricted settings" is on.
+                hint = if (Build.VERSION.SDK_INT >= 33) RESTRICTED_HINT else null,
+                secondButton = if (Build.VERSION.SDK_INT >= 33) "App info" else null,
+                onSecond = vm::openAppInfo,
             )
             t == null -> Message(
                 "Nothing playing",
                 if (vm.canLaunch(ui.lastApp)) "Open music app" else null,
-            ) { ui.lastApp?.let(vm::launchApp) }
+                onClick = { ui.lastApp?.let(vm::launchApp) },
+            )
             else -> Player(t, ui.volume, now, vm)
         }
     }
 }
 
+private const val RESTRICTED_HINT =
+    "Toggle greyed out or \"Restricted setting\"? Open App info, tap ⋮ (top right), choose Allow restricted settings, then try again."
+
 @Composable
-private fun BoxScope.Message(text: String, button: String?, onClick: () -> Unit) {
+private fun BoxScope.Message(
+    text: String,
+    button: String?,
+    onClick: () -> Unit,
+    hint: String? = null,
+    secondButton: String? = null,
+    onSecond: () -> Unit = {},
+) {
     Column(
         Modifier.align(Alignment.Center).padding(horizontal = 64.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
         Text(text, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
-        if (button != null) Button(onClick) { Text(button, style = MaterialTheme.typography.labelLarge) }
+        if (hint != null) {
+            Text(hint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (button != null) Button(onClick) { Text(button, style = MaterialTheme.typography.labelLarge) }
+            if (secondButton != null) OutlinedButton(onSecond) { Text(secondButton, style = MaterialTheme.typography.labelLarge) }
+        }
     }
 }
 
@@ -152,7 +175,7 @@ private fun Progress(t: Track, now: Long) {
         LinearProgressIndicator(
             progress = { if (t.durationMs > 0) pos.toFloat() / t.durationMs else 0f },
             modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
-            color = MaterialTheme.colorScheme.primary,
+            color = MaterialTheme.colorScheme.secondary,
             trackColor = MaterialTheme.colorScheme.surface,
         )
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {

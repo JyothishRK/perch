@@ -15,15 +15,17 @@ import androidx.compose.ui.unit.sp
 import com.perch.core.R
 
 object PerchColors {
-    val Amber = Color(0xFFF2A541)
-    val Background = Color(0xFF0A0A0B)
-    val Surface = Color(0xFF161618)
-    val OnBackground = Color(0xFFEDEAE4)
-    val Muted = Color(0xFF8C8880)
-    val Error = Color(0xFFE5674F)
+    // Day palette: deep navy base, blue surfaces and progress, yellow highlights, coral for alerts.
+    val Yellow = Color(0xFFFFD23F)
+    val Blue = Color(0xFF3A86FF)
+    val Coral = Color(0xFFFF6B5B)
+    val Background = Color(0xFF0A1628)
+    val Surface = Color(0xFF15284A)
+    val OnBackground = Color(0xFFEEF2FA)
+    val Muted = Color(0xFF8FA3C4)
 
-    // Night variant: warmer and dimmer, for the night-dimming hours.
-    val NightAmber = Color(0xFFB8642A)
+    // Night variant: warmer and dimmer (no bright blue at night), for the night-dimming hours.
+    val NightYellow = Color(0xFFB8862A)
     val NightBackground = Color(0xFF000000)
     val NightOnBackground = Color(0xFF8A6A4C)
     val NightMuted = Color(0xFF5A4736)
@@ -75,19 +77,22 @@ private val PerchTypography = Typography(
 fun PerchTheme(night: Boolean = false, content: @Composable () -> Unit) {
     val colors = if (night) {
         darkColorScheme(
-            primary = PerchColors.NightAmber, onPrimary = Color.Black,
+            primary = PerchColors.NightYellow, onPrimary = Color.Black,
+            secondary = PerchColors.NightMuted, tertiary = PerchColors.NightYellow,
             background = PerchColors.NightBackground, onBackground = PerchColors.NightOnBackground,
             surface = PerchColors.NightBackground, onSurface = PerchColors.NightOnBackground,
             surfaceVariant = PerchColors.NightBackground, onSurfaceVariant = PerchColors.NightMuted,
-            outline = PerchColors.NightMuted, error = PerchColors.NightAmber,
+            outline = PerchColors.NightMuted, error = PerchColors.NightYellow,
         )
     } else {
         darkColorScheme(
-            primary = PerchColors.Amber, onPrimary = Color.Black,
+            primary = PerchColors.Yellow, onPrimary = Color.Black,
+            secondary = PerchColors.Blue, onSecondary = Color.White,
+            tertiary = PerchColors.Coral, onTertiary = Color.Black,
             background = PerchColors.Background, onBackground = PerchColors.OnBackground,
             surface = PerchColors.Surface, onSurface = PerchColors.OnBackground,
             surfaceVariant = PerchColors.Surface, onSurfaceVariant = PerchColors.Muted,
-            outline = PerchColors.Muted, error = PerchColors.Error,
+            outline = PerchColors.Muted, error = PerchColors.Coral,
         )
     }
     MaterialTheme(colorScheme = colors, typography = PerchTypography, content = content)
