@@ -41,7 +41,7 @@ import kotlinx.coroutines.launch
 
 private const val TAG = "RingService"
 
-data class Ring(val label: String, val soundUri: String?)
+data class Ring(val label: String, val soundUri: String?, val snooze: Boolean = true)
 
 /**
  * Owns the ring: foreground service (type systemExempted), looping sound on the alarm stream,
@@ -63,9 +63,9 @@ class RingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START -> start(Ring(intent.getStringExtra(EXTRA_LABEL) ?: "Alarm", intent.getStringExtra(EXTRA_SOUND)))
+            ACTION_START -> start(Ring(intent.getStringExtra(EXTRA_LABEL) ?: "Alarm", intent.getStringExtra(EXTRA_SOUND), intent.getBooleanExtra(EXTRA_SNOOZE, true)))
             ACTION_SNOOZE -> {
-                _current.value?.let(timerDeps().scheduler()::snooze)
+                _current.value?.takeIf { it.snooze }?.let(timerDeps().scheduler()::snooze)
                 stop()
             }
             else -> stop()
@@ -183,7 +183,7 @@ class RingService : Service() {
 
         fun start(context: Context, ring: Ring) {
             val i = Intent(context, RingService::class.java).setAction(ACTION_START)
-                .putExtra(EXTRA_LABEL, ring.label).putExtra(EXTRA_SOUND, ring.soundUri)
+                .putExtra(EXTRA_LABEL, ring.label).putExtra(EXTRA_SOUND, ring.soundUri).putExtra(EXTRA_SNOOZE, ring.snooze)
             try {
                 ContextCompat.startForegroundService(context, i)
             } catch (e: Exception) {
@@ -248,7 +248,7 @@ class RingService : Service() {
                 .setContentIntent(open)
                 .setDeleteIntent(action(ACTION_STOP, 3))
                 .setTimeoutAfter(AUTO_STOP_MS) // only matters for the fallback; the service removes its own
-                .addAction(0, "Snooze 5 min", action(ACTION_SNOOZE, 1))
+                .apply { if (ring.snooze) addAction(0, "Snooze 5 min", action(ACTION_SNOOZE, 1)) }
                 .addAction(0, "Stop", action(ACTION_STOP, 2))
                 .build()
         }

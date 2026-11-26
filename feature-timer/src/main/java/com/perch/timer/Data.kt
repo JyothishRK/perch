@@ -24,6 +24,8 @@ data class AlarmEntity(
     val enabled: Boolean = true,
     /** null = SettingsRepository.alarmSoundUri, else system default alarm. */
     val soundUri: String? = null,
+    /** false = no Snooze button or notification action while this alarm rings. */
+    val snooze: Boolean = true,
 ) {
     fun next(now: ZonedDateTime): ZonedDateTime = nextOccurrence(LocalTime.of(hour, minute), daysOf(days), now)
 }
@@ -70,7 +72,7 @@ interface TimerDao {
     suspend fun clearTimer()
 }
 
-@Database(entities = [AlarmEntity::class, TimerEntity::class], version = 1, exportSchema = false)
+@Database(entities = [AlarmEntity::class, TimerEntity::class], version = 2, exportSchema = false)
 abstract class TimerDatabase : RoomDatabase() {
     abstract fun dao(): TimerDao
 }
