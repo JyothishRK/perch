@@ -33,7 +33,8 @@ class RoomAlarmsReader @Inject constructor(dao: TimerDao, ticker: ClockTicker) :
 object TimerDbModule {
     @Provides @Singleton
     fun db(@ApplicationContext context: Context): TimerDatabase =
-        Room.databaseBuilder(context, TimerDatabase::class.java, "timer.db").build()
+        // Device-protected storage so alarms can be re-armed and fire before first unlock (direct boot).
+        Room.databaseBuilder(context.createDeviceProtectedStorageContext(), TimerDatabase::class.java, "timer.db").build()
 
     @Provides
     fun dao(db: TimerDatabase): TimerDao = db.dao()

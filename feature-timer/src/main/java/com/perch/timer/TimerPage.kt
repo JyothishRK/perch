@@ -129,7 +129,7 @@ fun TimerPage(vm: TimerViewModel = hiltViewModel()) {
             }
             missing.forEach { m ->
                 Notice(m.message, notices) {
-                    TextButton(onClick = { context.startActivity(m.fixIntent(context)) }) { Text("Fix") }
+                    TextButton(onClick = { context.openSettings(m.fixIntent(context)) }) { Text("Fix") }
                 }
             }
             Row(Modifier.weight(1f)) {
@@ -200,7 +200,7 @@ fun TimerPage(vm: TimerViewModel = hiltViewModel()) {
             confirmButton = {
                 TextButton(onClick = {
                     showFullScreenPrompt = false
-                    context.startActivity(Missing.FULL_SCREEN.fixIntent(context))
+                    context.openSettings(Missing.FULL_SCREEN.fixIntent(context))
                 }) { Text("Open settings") }
             },
             dismissButton = { TextButton(onClick = { showFullScreenPrompt = false }) { Text("Not now") } },
@@ -419,4 +419,11 @@ private fun daysText(mask: Int, locale: Locale): String = when (mask) {
 internal fun formatDuration(ms: Long): String {
     val s = (ms + 999) / 1000
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%02d:%02d".format(s / 60, s % 60)
+}
+
+/** Some OEMs lack the specific settings screens; fall back to the app's details page. */
+private fun Context.openSettings(intent: Intent) {
+    runCatching { startActivity(intent) }.onFailure {
+        runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))) }
+    }
 }

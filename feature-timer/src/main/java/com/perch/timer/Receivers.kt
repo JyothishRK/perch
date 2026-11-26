@@ -28,7 +28,7 @@ class AlarmReceiver : BroadcastReceiver() {
     }
 }
 
-/** Boot, clock change, time-zone change, app update: AlarmManager state is lost or wrong, so re-set everything. */
+/** Boot (incl. locked boot), clock / time-zone change, app update, exact-alarm permission regained: re-set everything. */
 class SystemEventsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         PerchLog.i(TAG, "${intent.action}: rescheduling")

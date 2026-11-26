@@ -15,6 +15,7 @@ import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.os.UserManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -28,11 +29,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private const val TAG = "RingService"
@@ -48,6 +51,8 @@ class RingService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var player: MediaPlayer? = null
     private var autoStop: Job? = null
+    private var playJob: Job? = null
+    private var fallbackActive = false
     private val vibrator: Vibrator by lazy {
         if (Build.VERSION.SDK_INT >= 31) getSystemService(VibratorManager::class.java).defaultVibrator
         else @Suppress("DEPRECATION") getSystemService(Vibrator::class.java)
@@ -69,6 +74,7 @@ class RingService : Service() {
 
     private fun start(ring: Ring) {
         releasePlayback()
+        fallbackActive = false
         _current.value = ring
         try {
             ensureChannels(this)
@@ -81,13 +87,15 @@ class RingService : Service() {
         } catch (e: Exception) {
             PerchLog.e(TAG, "startForeground failed, using fallback notification", e)
             fallback(this, ring)
-            stopSelf()
+            // No stopSelf(): stopping while the startForegroundService() requirement may be pending crashes the
+            // process. Stay started (not foreground) so the page bar stays until Stop / Snooze / fallback timeout.
+            fallbackActive = true
             return
         }
         // Works when Perch is on screen (desk mode); otherwise background starts are blocked and the FSI takes over.
         runCatching { startActivity(Intent(this, RingingActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         vibrator.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 800, 800), 0), ALARM_ATTRS)
-        scope.launch { play(ring.soundUri) }
+        playJob = scope.launch { play(ring.soundUri) }
         autoStop = scope.launch {
             delay(AUTO_STOP_MS)
             PerchLog.i(TAG, "auto-stop after 10 min")
@@ -96,11 +104,14 @@ class RingService : Service() {
     }
 
     private suspend fun play(alarmSound: String?) {
-        val settingsSound = runCatching { timerDeps().settings().alarmSoundUri.first() }.getOrNull()
+        // Settings DataStore is credential-protected: before first unlock, skip it (reading would cache empty
+        // prefs for this process) and fall back to the default alarm sound.
+        val unlocked = getSystemService(UserManager::class.java).isUserUnlocked
+        val settingsSound = if (!unlocked) null else runCatching { timerDeps().settings().alarmSoundUri.first() }.getOrNull()
         val candidates = listOfNotNull(alarmSound, settingsSound).map(Uri::parse) +
             listOfNotNull(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM), RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))
         for (uri in candidates) {
-            if (_current.value == null) return // stopped meanwhile
+            if (!currentCoroutineContext().isActive || _current.value == null) return // stopped or restarted meanwhile
             val p = MediaPlayer()
             try {
                 p.setAudioAttributes(ALARM_ATTRS)
@@ -108,7 +119,12 @@ class RingService : Service() {
                 p.isLooping = true
                 p.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK)
                 p.prepare()
+                if (!currentCoroutineContext().isActive) {
+                    p.release()
+                    return
+                }
                 p.start()
+                player?.release()
                 player = p
                 return
             } catch (e: Exception) {
@@ -121,12 +137,14 @@ class RingService : Service() {
 
     private fun releasePlayback() {
         autoStop?.cancel()
+        playJob?.cancel()
         player?.release()
         player = null
         vibrator.cancel()
     }
 
     private fun stop() {
+        fallbackActive = false
         releasePlayback()
         _current.value = null
         NotificationManagerCompat.from(this).cancel(FALLBACK_ID)
@@ -136,7 +154,7 @@ class RingService : Service() {
 
     override fun onDestroy() {
         releasePlayback()
-        _current.value = null
+        if (!fallbackActive) _current.value = null // the fallback notification keeps ringing; keep the page bar
         scope.cancel()
     }
 
