@@ -80,7 +80,7 @@ fun PerchShell(
                 } else {
                     Pager(pagerState, onLongPress = { showSettings = true })
                     PageDots(pagerState, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp))
-                    Text(
+                    if (pagerState.currentPage != Page.CLOCK.ordinal) Text(
                         "⚙",
                         fontSize = 22.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -100,7 +100,7 @@ private fun Pager(state: PagerState, onLongPress: () -> Unit) {
         modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onLongPress = { onLongPress() }) },
     ) { index ->
         when (Page.entries[index]) {
-            Page.CLOCK -> ClockPage()
+            Page.CLOCK -> ClockPage(onOpenSettings = onLongPress)
             Page.TIMER -> TimerPage()
             Page.MEDIA -> NowPlayingPage()
             Page.CLAUDE -> ClaudeUsagePage(onOpenSettings = onLongPress)
