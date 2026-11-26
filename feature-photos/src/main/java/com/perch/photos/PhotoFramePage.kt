@@ -1,15 +1,171 @@
 package com.perch.photos
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import android.text.format.DateFormat
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import com.perch.core.ui.NumeralStyle
 import com.perch.core.ui.PageScaffold
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 @Composable
-fun PhotoFramePage() {
-    PageScaffold(showCornerClock = true) {
-        Text("Photo frame", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.align(Alignment.Center))
+fun PhotoFramePage(vm: PhotoViewModel = hiltViewModel()) {
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.setResumed(true) }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { vm.setResumed(false) }
+    val state by vm.state.collectAsStateWithLifecycle()
+    val ambient by vm.ambientSelected.collectAsStateWithLifecycle()
+
+    PageScaffold(showCornerClock = false) {
+        when (val s = state) {
+            PhotoUiState.Loading -> Unit
+            is PhotoUiState.Empty -> EmptyTile(s.noPermission, vm)
+            is PhotoUiState.Showing -> Frame(s.photo, vm)
+        }
+        if (ambient) {
+            Text(
+                "Google Photos not available yet · using local folder",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.TopStart).padding(top = 20.dp, start = 28.dp),
+            )
+        }
+        if (state !is PhotoUiState.Empty) ClockPill(vm, Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 24.dp))
+    }
+}
+
+@Composable
+private fun Frame(photo: Photo, vm: PhotoViewModel) {
+    val context = LocalContext.current
+    val loader = remember { photoImageLoader(context) }
+    // Preload the next photo before swapping so the cross-fade never shows a blank frame.
+    var shown by remember { mutableStateOf<Photo?>(null) }
+    LaunchedEffect(photo) {
+        runCatching { loader.execute(photoRequest(context, photo)) }
+        shown = photo
+    }
+    var overlay by remember { mutableStateOf(true) }
+    var drag by remember { mutableStateOf(0f) }
+
+    Box(
+        Modifier.fillMaxSize()
+            .pointerInput(Unit) { detectTapGestures { overlay = !overlay } }
+            // Vertical only: horizontal swipes are left to the pager.
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragStart = { drag = 0f },
+                    onDragEnd = { if (drag < -80f) vm.next() else if (drag > 80f) vm.previous() },
+                ) { _, dy -> drag += dy }
+            },
+    ) {
+        Crossfade(shown, animationSpec = tween(1000), label = "photo") { p ->
+            if (p != null) AsyncImage(model = p.uri, contentDescription = null, imageLoader = loader, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
+        if (overlay) {
+            val caption = listOfNotNull(photo.album.ifEmpty { null }, photo.dateTaken?.let(::formatDate), photo.place).joinToString(" · ")
+            Column(
+                Modifier.align(Alignment.BottomStart).fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xAA000000)), startY = 600f)),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.Bottom,
+            ) {
+                Text(
+                    caption,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    modifier = Modifier.padding(start = 28.dp, bottom = 20.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun formatDate(millis: Long): String =
+    DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()))
+
+@Composable
+private fun ClockPill(vm: PhotoViewModel, modifier: Modifier) {
+    val context = LocalContext.current
+    val now by vm.clock.now.collectAsStateWithLifecycle()
+    val fmt = remember { DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm") }
+    Text(
+        now.format(fmt),
+        style = NumeralStyle.copy(fontSize = 22.sp),
+        color = Color.White,
+        modifier = modifier.clip(RoundedCornerShape(50)).background(Color(0x99000000)).padding(horizontal = 14.dp, vertical = 4.dp),
+    )
+}
+
+@Composable
+private fun EmptyTile(noPermission: Boolean, vm: PhotoViewModel) {
+    val context = LocalContext.current
+    var denied by remember { mutableStateOf(false) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        denied = !ok
+        if (ok) vm.refresh()
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let(vm::onFolderPicked) }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surface).padding(horizontal = 40.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("Choose an album", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onBackground)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                if (noPermission) "Perch needs access to your photos." else "No photos found in this folder.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(20.dp))
+            Button(onClick = {
+                when {
+                    !noPermission -> picker.launch(null)
+                    denied -> context.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                    else -> permission.launch(readImagesPermission)
+                }
+            }) { Text(if (!noPermission) "Choose folder" else if (denied) "Open settings" else "Allow access") }
+        }
     }
 }

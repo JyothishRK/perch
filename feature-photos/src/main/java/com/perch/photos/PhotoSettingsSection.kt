@@ -1,10 +1,96 @@
 package com.perch.photos
 
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import com.perch.core.settings.PhotoSource
+import com.perch.core.settings.SettingsRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+@HiltViewModel
+class PhotoSettingsViewModel @Inject constructor(
+    @ApplicationContext private val app: Context,
+    val settings: SettingsRepository,
+) : ViewModel() {
+    fun pick(uri: Uri) { viewModelScope.launch { settings.saveFolder(app, uri) } }
+    fun useDefaultFolder() { viewModelScope.launch { settings.setPhotoFolderUri(null) } }
+    fun setSource(s: PhotoSource) { viewModelScope.launch { settings.setPhotoSource(s) } }
+    fun setInterval(sec: Int) { viewModelScope.launch { settings.setPhotoIntervalSec(sec) } }
+    fun setShuffle(on: Boolean) { viewModelScope.launch { settings.setPhotoShuffle(on) } }
+}
 
 /** Settings block owned by this feature; hosted by the app's SettingsScreen. */
 @Composable
-fun PhotoSettingsSection() {
-    Text("Photo settings")
+fun PhotoSettingsSection(vm: PhotoSettingsViewModel = hiltViewModel()) {
+    val s = vm.settings
+    val source by s.photoSource.collectAsStateWithLifecycle(PhotoSource.LOCAL_FOLDER)
+    val folder by s.photoFolderUri.collectAsStateWithLifecycle(null)
+    val interval by s.photoIntervalSec.collectAsStateWithLifecycle(30)
+    val shuffle by s.photoShuffle.collectAsStateWithLifecycle(true)
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let(vm::pick) }
+    var sliding by remember { mutableStateOf<Float?>(null) }
+    val shownSec = sliding?.toInt() ?: interval
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Photo frame", style = MaterialTheme.typography.titleMedium)
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(source == PhotoSource.LOCAL_FOLDER, { vm.setSource(PhotoSource.LOCAL_FOLDER) })
+            Text("Local folder")
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(false, {}, enabled = false)
+            Text("Google Photos · coming later", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton({ picker.launch(null) }) { Text("Pick folder") }
+            Text(folderLabel(folder), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (folder != null) OutlinedButton({ vm.useDefaultFolder() }) { Text("Use Pictures/Perch") }
+        }
+
+        Text("Change photo every ${formatInterval(shownSec)}")
+        Slider(
+            value = sliding ?: interval.toFloat(),
+            onValueChange = { sliding = it },
+            onValueChangeFinished = { sliding?.let { vm.setInterval(it.toInt()) }; sliding = null },
+            valueRange = SettingsRepository.PHOTO_INTERVAL_RANGE.first.toFloat()..SettingsRepository.PHOTO_INTERVAL_RANGE.last.toFloat(),
+        )
+
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Shuffle")
+            Switch(shuffle, vm::setShuffle)
+        }
+    }
 }
+
+internal fun formatInterval(sec: Int): String = if (sec < 60) "$sec s" else "${sec / 60} min" + if (sec % 60 != 0) " ${sec % 60} s" else ""
+
+private fun folderLabel(uri: String?): String =
+    if (uri == null) "Pictures/Perch" else runCatching { android.provider.DocumentsContract.getTreeDocumentId(Uri.parse(uri)).substringAfterLast(':') }.getOrNull().orEmpty().ifEmpty { "Selected folder" }
