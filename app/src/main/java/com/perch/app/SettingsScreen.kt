@@ -1,16 +1,11 @@
 package com.perch.app
 
-import android.app.Activity
-import android.content.Context
 import android.content.Intent
-import android.media.RingtoneManager
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -62,6 +57,9 @@ import com.perch.app.settings.SettingsViewModel
 import com.perch.claude.ClaudeSettingsSection
 import com.perch.core.log.PerchLog
 import com.perch.core.ui.PageScaffold
+import com.perch.core.ui.alarmSoundTitle
+import com.perch.core.ui.perchSwitchColors
+import com.perch.core.ui.rememberAlarmSoundPicker
 import com.perch.photos.PhotoSettingsSection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -127,36 +125,12 @@ private fun SettingRow(label: String, value: String, enabled: Boolean = true, on
 @Composable
 private fun AlarmSoundSection(uri: String?, onChange: (String?) -> Unit) {
     val context = LocalContext.current
-    val defaultUri = remember { RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) }
     val title by produceState("…", uri) {
-        value = withContext(Dispatchers.IO) { alarmTitle(context, uri) }
+        value = withContext(Dispatchers.IO) { alarmSoundTitle(context, uri, "Phone default") }
     }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
-        @Suppress("DEPRECATION")
-        val picked = result.data?.getParcelableExtra<Uri>(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
-            ?: return@rememberLauncherForActivityResult
-        onChange(if (picked.toString() == defaultUri.toString()) null else picked.toString())
-    }
+    val pick = rememberAlarmSoundPicker(uri, onChange)
 
-    SettingRow("Alarm sound", title) {
-        picker.launch(
-            Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
-                putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
-                putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
-                putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
-                putExtra(RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI, defaultUri)
-                putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, uri?.let(Uri::parse) ?: defaultUri)
-            },
-        )
-    }
-}
-
-/** null = system default; the label then names the default ringtone. */
-private fun alarmTitle(context: Context, uri: String?): String {
-    val defaultUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-    val title = RingtoneManager.getRingtone(context, uri?.let(Uri::parse) ?: defaultUri)?.getTitle(context) ?: "Unknown"
-    return if (uri == null) "Phone default ($title)" else title
+    SettingRow("Alarm sound", title, onClick = pick)
 }
 
 private enum class NightEdit { START, END }
@@ -173,7 +147,11 @@ private fun NightDimSection(state: SettingsState, vm: SettingsViewModel) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("Dim at night", style = MaterialTheme.typography.bodyLarge)
-            Switch(checked = state.nightDimEnabled, onCheckedChange = { vm.setNightDimEnabled(it) })
+            Switch(
+                checked = state.nightDimEnabled,
+                onCheckedChange = { vm.setNightDimEnabled(it) },
+                colors = perchSwitchColors(),
+            )
         }
         SettingRow("Dim from", state.nightStart.hhmm(), enabled = state.nightDimEnabled) { editing = NightEdit.START }
         SettingRow("Dim until", state.nightEnd.hhmm(), enabled = state.nightDimEnabled) { editing = NightEdit.END }

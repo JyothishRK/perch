@@ -18,6 +18,7 @@ dependencies {
     // `api` so feature modules get Compose, Hilt and lifecycle by depending on :core alone.
     api(platform(libs.compose.bom))
     api(libs.compose.ui)
+    api(libs.androidx.activity.compose)
     api(libs.compose.foundation)
     api(libs.compose.material3)
     api(libs.compose.ui.tooling.preview)

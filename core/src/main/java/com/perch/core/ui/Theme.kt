@@ -1,6 +1,8 @@
 package com.perch.core.ui
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SwitchColors
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -77,6 +79,16 @@ private val PerchTypography = Typography(
     labelLarge = TextStyleBase.copy(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium),
     labelMedium = TextStyleBase.copy(fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
     labelSmall = TextStyleBase.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium),
+)
+
+/** Switch colours from the scheme roles: blue track when on, grey thumb when off. */
+@Composable
+fun perchSwitchColors(): SwitchColors = SwitchDefaults.colors(
+    checkedTrackColor = MaterialTheme.colorScheme.primary,
+    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+    uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    uncheckedBorderColor = Color.Transparent,
 )
 
 /** Always dark. [night] switches to the dim red StandBy-style palette. */

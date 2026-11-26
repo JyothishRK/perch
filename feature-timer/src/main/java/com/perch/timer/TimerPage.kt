@@ -407,14 +407,6 @@ private fun missingPermissions(context: Context): List<Missing> = buildList {
     }
 }
 
-private fun daysText(mask: Int, locale: Locale): String = when (mask) {
-    0 -> "Once"
-    0b1111111 -> "Every day"
-    0b0011111 -> "Weekdays"
-    0b1100000 -> "Weekends"
-    else -> daysOf(mask).sorted().joinToString(" ") { it.getDisplayName(DayStyle.SHORT, locale) }
-}
-
 /** Rounds up so the display reads 25:00 at start and 00:01 in the last second. */
 internal fun formatDuration(ms: Long): String {
     val s = (ms + 999) / 1000

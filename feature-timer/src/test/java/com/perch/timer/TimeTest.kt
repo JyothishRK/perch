@@ -9,6 +9,7 @@ import java.time.DayOfWeek.SUNDAY
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.util.Locale
 
 class TimeTest {
     private val ny = ZoneId.of("America/New_York")
@@ -52,6 +53,23 @@ class TimeTest {
         val days = setOf(MONDAY, SATURDAY, SUNDAY)
         assertEquals(days, daysOf(maskOf(days)))
         assertEquals(0b1100001, maskOf(days))
+    }
+
+    @Test fun daysTextPresetsAndCustom() {
+        assertEquals("Once", daysText(0, Locale.US))
+        assertEquals("Every day", daysText(EVERY_DAY, Locale.US))
+        assertEquals("Weekdays", daysText(WEEKDAYS, Locale.US))
+        assertEquals("Weekends", daysText(WEEKENDS, Locale.US))
+        assertEquals("Mon Wed", daysText(maskOf(setOf(MONDAY, java.time.DayOfWeek.WEDNESDAY)), Locale.US))
+    }
+
+    @Test fun twelveHourRoundTrip() {
+        for (h in 0..23) assertEquals(h, to24h(to12h(h).first, to12h(h).second))
+        assertEquals(12 to false, to12h(0))
+        assertEquals(12 to true, to12h(12))
+        assertEquals(1 to true, to12h(13))
+        assertEquals(0, to24h(12, false))
+        assertEquals(12, to24h(12, true))
     }
 
     @Test fun timerRemainingFromEndTime() {

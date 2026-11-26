@@ -1,0 +1,48 @@
+package com.perch.core.ui
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.media.RingtoneManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.getValue
+
+/**
+ * Launches the system alarm-tone picker. [onPicked] gets null when the default tone is chosen,
+ * otherwise the picked URI string. [current] null means the default tone.
+ */
+@Composable
+fun rememberAlarmSoundPicker(current: String?, onPicked: (String?) -> Unit): () -> Unit {
+    val defaultUri = remember { RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) }
+    val latestOnPicked by rememberUpdatedState(onPicked)
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        @Suppress("DEPRECATION")
+        val picked = result.data?.getParcelableExtra<Uri>(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+            ?: return@rememberLauncherForActivityResult
+        latestOnPicked(if (picked.toString() == defaultUri.toString()) null else picked.toString())
+    }
+    return {
+        launcher.launch(
+            Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+                putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                putExtra(RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI, defaultUri)
+                putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, current?.let(Uri::parse) ?: defaultUri)
+            },
+        )
+    }
+}
+
+/** Display title of the tone. null [uri] = default tone, shown as "$nullLabel (title)". Blocking: call off the main thread. */
+fun alarmSoundTitle(context: Context, uri: String?, nullLabel: String): String {
+    val defaultUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+    val title = RingtoneManager.getRingtone(context, uri?.let(Uri::parse) ?: defaultUri)?.getTitle(context) ?: "Unknown"
+    return if (uri == null) "$nullLabel ($title)" else title
+}
