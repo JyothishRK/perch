@@ -3,6 +3,8 @@ package com.perch.timer
 import java.time.DayOfWeek
 import java.time.LocalTime
 import java.time.ZonedDateTime
+import java.time.format.TextStyle
+import java.util.Locale
 
 /**
  * Next time strictly after [now] that [time] occurs on one of [days] (empty = any day, i.e. one-shot).
@@ -26,3 +28,23 @@ fun remainingMs(endAtMs: Long, nowMs: Long): Long = (endAtMs - nowMs).coerceAtLe
 fun daysOf(mask: Int): Set<DayOfWeek> = DayOfWeek.entries.filterTo(mutableSetOf()) { mask and bit(it) != 0 }
 fun maskOf(days: Set<DayOfWeek>): Int = days.fold(0) { m, d -> m or bit(d) }
 private fun bit(d: DayOfWeek) = 1 shl (d.value - 1)
+
+/** Repeat presets as masks (bit 0 = Monday). */
+const val WEEKDAYS = 0b0011111
+const val WEEKENDS = 0b1100000
+const val EVERY_DAY = 0b1111111
+
+/** "Once" for no repeat, preset names, otherwise short day names: "Mon Wed Fri". */
+fun daysText(mask: Int, locale: Locale): String = when (mask) {
+    0 -> "Once"
+    EVERY_DAY -> "Every day"
+    WEEKDAYS -> "Weekdays"
+    WEEKENDS -> "Weekends"
+    else -> daysOf(mask).sorted().joinToString(" ") { it.getDisplayName(TextStyle.SHORT, locale) }
+}
+
+/** 24h hour (0..23) to 12h display hour (1..12) and whether it is PM. */
+fun to12h(h24: Int): Pair<Int, Boolean> = (if (h24 % 12 == 0) 12 else h24 % 12) to (h24 >= 12)
+
+/** Inverse of [to12h]: 12h display hour (1..12) plus AM/PM to 24h hour (0..23). */
+fun to24h(h12: Int, pm: Boolean): Int = h12 % 12 + if (pm) 12 else 0

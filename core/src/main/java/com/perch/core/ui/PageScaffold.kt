@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -38,7 +40,8 @@ fun PageScaffold(
     content: @Composable BoxScope.() -> Unit,
 ) {
     Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        content()
+        // Text without an explicit colour would otherwise default to black on the black background.
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) { content() }
         if (showCornerClock) CornerClock(Modifier.align(Alignment.TopEnd).padding(top = 20.dp, end = 28.dp))
     }
 }

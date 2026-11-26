@@ -14,36 +14,38 @@ import android.text.format.DateFormat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TimeInput
-import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,12 +55,21 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.inset
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
@@ -68,12 +79,10 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.perch.core.ui.NumeralStyle
 import com.perch.core.ui.PageScaffold
+import com.perch.core.ui.TextFontFamily
+import com.perch.core.ui.perchSwitchColors
 import kotlinx.coroutines.delay
-import java.time.DayOfWeek
-import java.time.LocalTime
-import java.time.format.DateTimeFormatter
-import java.util.Locale
-import java.time.format.TextStyle as DayStyle
+import java.text.DateFormatSymbols
 
 private const val DEFAULT_LABEL = "Focus"
 private const val DEFAULT_MINUTES = 25
@@ -119,17 +128,18 @@ fun TimerPage(vm: TimerViewModel = hiltViewModel()) {
     var customTimer by remember { mutableStateOf(false) }
 
     PageScaffold(showCornerClock = true) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 16.dp)) {
-            val notices = Modifier.padding(end = 110.dp, bottom = 8.dp) // keep clear of the corner clock
-            ringing?.let { ring ->
-                Notice("Ringing: ${ring.label}", notices) {
-                    TextButton(onClick = { RingService.snooze(context) }) { Text("Snooze") }
-                    Button(onClick = { RingService.stop(context) }) { Text("Stop") }
+        Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp)) {
+            val notice = Modifier.padding(end = 110.dp, bottom = 8.dp) // keep clear of the corner clock
+            val ring = ringing
+            val firstMissing = missing.firstOrNull()
+            if (ring != null) {
+                Notice("Ringing: ${ring.label}", notice) {
+                    if (ring.snooze) TextButton(onClick = { RingService.snooze(context) }) { Text("Snooze") }
+                    TextButton(onClick = { RingService.stop(context) }) { Text("Stop") }
                 }
-            }
-            missing.forEach { m ->
-                Notice(m.message, notices) {
-                    TextButton(onClick = { context.openSettings(m.fixIntent(context)) }) { Text("Fix") }
+            } else if (firstMissing != null) {
+                Notice(firstMissing.message, notice) {
+                    TextButton(onClick = { context.openSettings(firstMissing.fixIntent(context)) }) { Text("Fix") }
                 }
             }
             Row(Modifier.weight(1f)) {
@@ -145,10 +155,10 @@ fun TimerPage(vm: TimerViewModel = hiltViewModel()) {
                             vm.pauseOrResume()
                         }
                     },
-                    onReset = vm::resetTimer,
+                    onCancel = vm::resetTimer,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
-                Spacer(Modifier.width(28.dp))
+                Spacer(Modifier.width(24.dp))
                 AlarmsPane(
                     alarms = alarms,
                     onAdd = { addingAlarm = true },
@@ -157,6 +167,7 @@ fun TimerPage(vm: TimerViewModel = hiltViewModel()) {
                         if (on) askPermissions()
                         vm.saveAlarm(a.copy(enabled = on))
                     },
+                    onDelete = vm::deleteAlarm,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
             }
@@ -164,7 +175,7 @@ fun TimerPage(vm: TimerViewModel = hiltViewModel()) {
     }
 
     if (addingAlarm || editing != null) {
-        AlarmDialog(
+        AlarmEditor(
             initial = editing,
             onSave = {
                 askPermissions()
@@ -176,20 +187,20 @@ fun TimerPage(vm: TimerViewModel = hiltViewModel()) {
                 editing?.let(vm::deleteAlarm)
                 editing = null
             },
-            onDismiss = {
+            onCancel = {
                 addingAlarm = false
                 editing = null
             },
         )
     }
     if (customTimer) {
-        CustomTimerDialog(
+        CustomTimerEditor(
             onStart = { label, minutes ->
                 askPermissions()
                 vm.startTimer(label, minutes)
                 customTimer = false
             },
-            onDismiss = { customTimer = false },
+            onCancel = { customTimer = false },
         )
     }
     if (showFullScreenPrompt) {
@@ -211,11 +222,11 @@ fun TimerPage(vm: TimerViewModel = hiltViewModel()) {
 @Composable
 private fun Notice(text: String, modifier: Modifier, actions: @Composable () -> Unit) {
     Row(
-        modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
-            .background(MaterialTheme.colorScheme.surface).padding(horizontal = 16.dp, vertical = 4.dp),
+        modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surface).padding(start = 16.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.weight(1f))
+        Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.weight(1f))
         actions()
     }
 }
@@ -226,7 +237,7 @@ private fun TimerPane(
     onQuick: (String, Int) -> Unit,
     onCustom: () -> Unit,
     onStartPause: () -> Unit,
-    onReset: () -> Unit,
+    onCancel: () -> Unit,
     modifier: Modifier,
 ) {
     val running = timer?.endAt != null
@@ -240,40 +251,72 @@ private fun TimerPane(
         value = timer?.remainingAt(System.currentTimeMillis()) ?: total
     }
     val fraction = if (total > 0) remaining.toFloat() / total else 0f
-    val ringColor = MaterialTheme.colorScheme.secondary
-    val track = MaterialTheme.colorScheme.surface
+    val colors = MaterialTheme.colorScheme
+    val progress = colors.primary
+    val track = colors.surface
 
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
-        Box(Modifier.weight(1f, fill = false).aspectRatio(1f), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.fillMaxSize()) {
-                val stroke = 10.dp.toPx()
-                inset(stroke / 2) {
-                    drawArc(track, 0f, 360f, useCenter = false, style = Stroke(stroke))
-                    drawArc(ringColor, -90f, 360f * fraction, useCenter = false, style = Stroke(stroke, cap = StrokeCap.Round))
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            CircleButton("Cancel", colors.surface, colors.onBackground, enabled = timer != null, onClick = onCancel)
+            Box(Modifier.size(200.dp), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val stroke = 6.dp.toPx()
+                    inset(stroke / 2) {
+                        drawArc(track, 0f, 360f, useCenter = false, style = Stroke(stroke))
+                        drawArc(progress, -90f, 360f * fraction, useCenter = false, style = Stroke(stroke, cap = StrokeCap.Round))
+                    }
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        timer?.label ?: DEFAULT_LABEL,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp),
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                    val big = remaining >= 3_600_000
+                    Text(
+                        formatDuration(remaining),
+                        style = NumeralStyle.copy(
+                            fontSize = if (big) 56.sp else 72.sp,
+                            lineHeight = if (big) 64.sp else 80.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = when {
+                            running -> colors.primary
+                            timer != null -> colors.onSurfaceVariant
+                            else -> colors.onBackground
+                        },
+                    )
+                    Text("of ${formatDuration(total)}", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
                 }
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(timer?.label ?: DEFAULT_LABEL, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(
-                    formatDuration(remaining),
-                    style = NumeralStyle.copy(fontSize = if (remaining >= 3_600_000) 40.sp else 56.sp),
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                Text("of ${formatDuration(total)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            when {
+                running -> CircleButton("Pause", colors.tertiary.copy(alpha = 0.2f), colors.tertiary, onClick = onStartPause)
+                else -> CircleButton(if (timer != null) "Resume" else "Start", colors.primary.copy(alpha = 0.2f), colors.primary, onClick = onStartPause)
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val h = Modifier.height(52.dp)
-            OutlinedButton(onClick = { onQuick("Timer", 5) }, h) { Text("5") }
-            OutlinedButton(onClick = { onQuick(DEFAULT_LABEL, 25) }, h) { Text("25 Focus") }
-            OutlinedButton(onClick = { onQuick("Timer", 50) }, h) { Text("50") }
-            OutlinedButton(onClick = onCustom, h) { Text("+") }
+        if (timer == null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("5 min") { onQuick("Timer", 5) }
+                Pill("25 Focus") { onQuick(DEFAULT_LABEL, 25) }
+                Pill("50 min") { onQuick("Timer", 50) }
+                Pill("Custom", onClick = onCustom)
+            }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            val h = Modifier.height(56.dp).width(140.dp)
-            Button(onClick = onStartPause, h) { Text(if (running) "Pause" else if (timer != null) "Resume" else "Start") }
-            OutlinedButton(onClick = onReset, h, enabled = timer != null) { Text("Reset") }
-        }
+    }
+}
+
+@Composable
+private fun CircleButton(text: String, container: Color, content: Color, enabled: Boolean = true, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(72.dp).alpha(if (enabled) 1f else 0.4f),
+        shape = CircleShape,
+        color = container,
+        contentColor = content,
+    ) {
+        Box(contentAlignment = Alignment.Center) { Text(text, style = MaterialTheme.typography.bodyLarge) }
     }
 }
 
@@ -283,104 +326,101 @@ private fun AlarmsPane(
     onAdd: () -> Unit,
     onEdit: (AlarmEntity) -> Unit,
     onToggle: (AlarmEntity, Boolean) -> Unit,
+    onDelete: (AlarmEntity) -> Unit,
     modifier: Modifier,
 ) {
-    val is24h = DateFormat.is24HourFormat(LocalContext.current)
-    val locale = LocalConfiguration.current.locales[0]
-    val fmt = remember(is24h, locale) { DateTimeFormatter.ofPattern(if (is24h) "HH:mm" else "h:mm a", locale) }
     Column(modifier) {
-        Row(Modifier.padding(end = 110.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(end = 110.dp).height(48.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Alarms", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            TextButton(onClick = onAdd) { Text("+ Add") }
+            Surface(
+                onClick = onAdd,
+                modifier = Modifier.size(48.dp).semantics { contentDescription = "Add alarm" },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+            ) {
+                Box(contentAlignment = Alignment.Center) { Text("+", style = MaterialTheme.typography.titleLarge.copy(fontSize = 28.sp)) }
+            }
         }
+        Spacer(Modifier.height(12.dp))
         if (alarms.isEmpty()) {
-            Text("No alarms", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp))
+            Column(
+                Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+            ) {
+                Text("No alarms", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(onClick = onAdd, Modifier.height(56.dp)) { Text("Add alarm", style = MaterialTheme.typography.titleMedium) }
+            }
+            return@Column
         }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(alarms, key = { it.id }) { a ->
-                Row(
-                    Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surface)
-                        .clickable { onEdit(a) }.padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            LocalTime.of(a.hour, a.minute).format(fmt),
-                            style = NumeralStyle.copy(fontSize = 36.sp),
-                            color = if (a.enabled) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            listOf(a.label, daysText(a.days, locale)).filter { it.isNotBlank() }.joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(checked = a.enabled, onCheckedChange = { onToggle(a, it) })
-                }
+        LazyColumn(Modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)) {
+            itemsIndexed(alarms, key = { _, a -> a.id }) { i, a ->
+                if (i > 0) HorizontalDivider(Modifier.padding(start = 16.dp), thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                AlarmRow(a, onEdit = { onEdit(a) }, onToggle = { onToggle(a, it) }, onDelete = { onDelete(a) })
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AlarmDialog(initial: AlarmEntity?, onSave: (AlarmEntity) -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit) {
-    val state = rememberTimePickerState(initial?.hour ?: 7, initial?.minute ?: 0, DateFormat.is24HourFormat(LocalContext.current))
-    var label by remember { mutableStateOf(initial?.label.orEmpty()) }
-    var days by remember { mutableStateOf(daysOf(initial?.days ?: 0)) }
+private fun AlarmRow(a: AlarmEntity, onEdit: () -> Unit, onToggle: (Boolean) -> Unit, onDelete: () -> Unit) {
+    val is24h = DateFormat.is24HourFormat(LocalContext.current)
     val locale = LocalConfiguration.current.locales[0]
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = {
-            TextButton(onClick = {
-                val base = initial ?: AlarmEntity(hour = 0, minute = 0)
-                onSave(base.copy(hour = state.hour, minute = state.minute, label = label.trim(), days = maskOf(days), enabled = true))
-            }) { Text("Save") }
-        },
-        dismissButton = {
-            Row {
-                if (initial != null) TextButton(onClick = onDelete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-                TextButton(onClick = onDismiss) { Text("Cancel") }
+    val amPm = remember(locale) { DateFormatSymbols.getInstance(locale).amPmStrings }
+    var menu by remember { mutableStateOf(false) }
+    val grey = MaterialTheme.colorScheme.onSurfaceVariant
+    val timeColor = if (a.enabled) MaterialTheme.colorScheme.primary else grey.copy(alpha = 0.6f)
+    val subColor = if (a.enabled) grey else grey.copy(alpha = 0.6f)
+    val mm = a.minute.toString().padStart(2, '0')
+    val time = if (is24h) {
+        buildAnnotatedString { append("${a.hour.toString().padStart(2, '0')}:$mm") }
+    } else {
+        val (h12, pm) = to12h(a.hour)
+        buildAnnotatedString {
+            append("$h12:$mm")
+            withStyle(SpanStyle(fontFamily = TextFontFamily, fontSize = 20.sp, fontWeight = FontWeight.Normal)) { append(" ${amPm[if (pm) 1 else 0]}") }
+        }
+    }
+    Box {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 88.dp)
+                .consumeDown()
+                .combinedClickable(onClickLabel = "Edit alarm", onLongClickLabel = "Delete alarm", onLongClick = { menu = true }, onClick = onEdit)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(time, style = NumeralStyle.copy(fontSize = 48.sp, lineHeight = 52.sp, fontWeight = FontWeight.SemiBold), color = timeColor)
+                Text(
+                    listOf(a.label, daysText(a.days, locale)).filter { it.isNotBlank() }.joinToString(", "),
+                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
+                    color = subColor,
+                    maxLines = 1,
+                )
             }
-        },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TimeInput(state)
-                OutlinedTextField(label, { label = it }, label = { Text("Label") }, singleLine = true)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    DayOfWeek.entries.forEach { d ->
-                        FilterChip(
-                            selected = d in days,
-                            onClick = { days = if (d in days) days - d else days + d },
-                            label = { Text(d.getDisplayName(DayStyle.NARROW, locale)) },
-                        )
-                    }
-                }
-            }
-        },
-    )
+            Switch(checked = a.enabled, onCheckedChange = onToggle, colors = perchSwitchColors())
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(
+                text = { Text("Delete alarm", color = MaterialTheme.colorScheme.error) },
+                onClick = {
+                    menu = false
+                    onDelete()
+                },
+            )
+        }
+    }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun CustomTimerDialog(onStart: (String, Int) -> Unit, onDismiss: () -> Unit) {
-    val state = rememberTimePickerState(0, 10, is24Hour = true) // read as hours : minutes
-    var label by remember { mutableStateOf("Timer") }
-    val minutes = state.hour * 60 + state.minute
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Custom timer (hours : minutes)") },
-        confirmButton = {
-            TextButton(onClick = { onStart(label.trim().ifBlank { "Timer" }, minutes) }, enabled = minutes > 0) { Text("Start") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TimeInput(state)
-                OutlinedTextField(label, { label = it }, label = { Text("Label") }, singleLine = true)
-            }
-        },
-    )
+/**
+ * Consumes the down after the row's own clickable has seen it (this modifier is outside it), so the
+ * pager's detectTapGestures long-press (opens Settings) skips the gesture. Scroll and pager drags read
+ * downs with requireUnconsumed = false, so vertical scroll and page swipes still work.
+ */
+private fun Modifier.consumeDown() = pointerInput(Unit) {
+    awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume() }
 }
 
 private enum class Missing(val message: String) {
@@ -405,14 +445,6 @@ private fun missingPermissions(context: Context): List<Missing> = buildList {
     if (Build.VERSION.SDK_INT >= 31 && !context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()) {
         add(Missing.EXACT_ALARMS)
     }
-}
-
-private fun daysText(mask: Int, locale: Locale): String = when (mask) {
-    0 -> "Once"
-    0b1111111 -> "Every day"
-    0b0011111 -> "Weekdays"
-    0b1100000 -> "Weekends"
-    else -> daysOf(mask).sorted().joinToString(" ") { it.getDisplayName(DayStyle.SHORT, locale) }
 }
 
 /** Rounds up so the display reads 25:00 at start and 00:01 in the last second. */

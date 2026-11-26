@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -183,7 +184,12 @@ private fun GoogleEmptyTile(google: GooglePhotosRepository) {
                 color = if (status.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(20.dp))
-            Button(onClick = add, enabled = !status.running) { Text("Add photos from Google Photos") }
+            if (status.running) {
+                // Waiting on the picker or downloading: let the user give up instead of a dead, disabled button.
+                OutlinedButton(google::cancelImport) { Text("Cancel") }
+            } else {
+                Button(onClick = add) { Text("Add photos from Google Photos") }
+            }
         }
     }
 }

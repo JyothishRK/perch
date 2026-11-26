@@ -2,6 +2,8 @@ package com.perch.timer
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.perch.core.alarms.AlarmsReader
 import com.perch.core.alarms.NextAlarm
 import com.perch.core.settings.SettingsRepository
@@ -28,6 +30,12 @@ class RoomAlarmsReader @Inject constructor(dao: TimerDao, ticker: ClockTicker) :
     }
 }
 
+internal val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE alarms ADD COLUMN snooze INTEGER NOT NULL DEFAULT 1")
+    }
+}
+
 @Module
 @InstallIn(SingletonComponent::class)
 object TimerDbModule {
@@ -36,7 +44,7 @@ object TimerDbModule {
         // Device-protected storage so alarms can be re-armed and fire before first unlock (direct boot).
         val de = context.createDeviceProtectedStorageContext()
         de.moveDatabaseFrom(context, "timer.db") // no-op once moved; carries over DBs from builds before direct boot
-        return Room.databaseBuilder(de, TimerDatabase::class.java, "timer.db").build()
+        return Room.databaseBuilder(de, TimerDatabase::class.java, "timer.db").addMigrations(MIGRATION_1_2).build()
     }
 
     @Provides

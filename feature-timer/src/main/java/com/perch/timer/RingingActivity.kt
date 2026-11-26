@@ -57,8 +57,10 @@ class RingingActivity : ComponentActivity() {
                     Text(time, style = MaterialTheme.typography.displayLarge, color = MaterialTheme.colorScheme.onBackground)
                     Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
                         val big = Modifier.width(260.dp).height(88.dp)
-                        OutlinedButton(onClick = { RingService.snooze(this@RingingActivity); finish() }, modifier = big) {
-                            Text("Snooze 5", fontSize = 30.sp)
+                        if (ring?.snooze != false) {
+                            OutlinedButton(onClick = { RingService.snooze(this@RingingActivity); finish() }, modifier = big) {
+                                Text("Snooze 5", fontSize = 30.sp)
+                            }
                         }
                         Button(onClick = { RingService.stop(this@RingingActivity); finish() }, modifier = big) {
                             Text("Stop", fontSize = 30.sp)

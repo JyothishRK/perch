@@ -18,7 +18,7 @@ class AlarmReceiver : BroadcastReceiver() {
         val scheduler = context.timerDeps().scheduler()
         runAsync {
             val ring = when (kind) {
-                KIND_ALARM -> scheduler.onAlarmFired(id)?.let { Ring(it.label.ifBlank { "Alarm" }, it.soundUri) }
+                KIND_ALARM -> scheduler.onAlarmFired(id)?.let { Ring(it.label.ifBlank { "Alarm" }, it.soundUri, it.snooze) }
                 KIND_TIMER -> scheduler.onTimerFired()?.let { Ring(it.label, null) }
                 KIND_SNOOZE -> Ring(intent.getStringExtra(EXTRA_LABEL) ?: "Alarm", intent.getStringExtra(EXTRA_SOUND))
                 else -> null
