@@ -15,31 +15,31 @@ import androidx.compose.ui.unit.sp
 import com.perch.core.R
 
 object PerchColors {
-    // Day palette: deep navy base, blue surfaces and progress, yellow highlights, coral for alerts.
-    val Yellow = Color(0xFFFFD23F)
-    val Blue = Color(0xFF3A86FF)
-    val Coral = Color(0xFFFF6B5B)
-    val Background = Color(0xFF0A1628)
-    val Surface = Color(0xFF15284A)
-    val OnBackground = Color(0xFFEEF2FA)
-    val Muted = Color(0xFF8FA3C4)
+    // StandBy-style day palette: pure black, soft blue numerals, white text, iOS grey and orange accents.
+    val Blue = Color(0xFF7FADF2)
+    val Orange = Color(0xFFFF9F0A)
+    val Red = Color(0xFFFF453A)
+    val Background = Color(0xFF000000)
+    val Surface = Color(0xFF1C1C1E)
+    val OnBackground = Color(0xFFFFFFFF)
+    val Muted = Color(0xFF8E8E93)
 
-    // Night variant: warmer and dimmer (no bright blue at night), for the night-dimming hours.
-    val NightYellow = Color(0xFFB8862A)
+    // Night: StandBy-style red monochrome, dim, no blue light.
+    val NightRed = Color(0xFFD9443A)
     val NightBackground = Color(0xFF000000)
-    val NightOnBackground = Color(0xFF8A6A4C)
-    val NightMuted = Color(0xFF5A4736)
-    val NightCoral = Color(0xFFA8503F)
+    val NightSurface = Color(0xFF140605)
+    val NightOnBackground = Color(0xFFA8352C)
+    val NightMuted = Color(0xFF7A2620)
 }
 
 @OptIn(ExperimentalTextApi::class)
 private fun variable(res: Int, weight: FontWeight) =
     Font(res, weight, variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight)))
 
-/** Space Grotesk, for numerals (clock, timer, usage figures). */
+/** Oswald (condensed), for numerals (clock, timer, usage figures). */
 val NumeralFontFamily = FontFamily(
-    listOf(FontWeight.Light, FontWeight.Normal, FontWeight.Medium, FontWeight.Bold)
-        .map { variable(R.font.space_grotesk, it) },
+    listOf(FontWeight.Light, FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold)
+        .map { variable(R.font.oswald, it) },
 )
 
 /** Inter, for all other text. */
@@ -73,28 +73,28 @@ private val PerchTypography = Typography(
     labelSmall = TextStyleBase.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium),
 )
 
-/** Always dark. [night] switches to the warm, dim palette. */
+/** Always dark. [night] switches to the dim red StandBy-style palette. */
 @Composable
 fun PerchTheme(night: Boolean = false, content: @Composable () -> Unit) {
     val colors = if (night) {
         darkColorScheme(
-            primary = PerchColors.NightYellow, onPrimary = Color.Black,
-            secondary = PerchColors.NightYellow, onSecondary = Color.Black,
-            tertiary = PerchColors.NightCoral, onTertiary = Color.Black,
+            primary = PerchColors.NightRed, onPrimary = Color.Black,
+            secondary = PerchColors.NightRed, onSecondary = Color.Black,
+            tertiary = PerchColors.NightRed, onTertiary = Color.Black,
             background = PerchColors.NightBackground, onBackground = PerchColors.NightOnBackground,
-            surface = PerchColors.NightBackground, onSurface = PerchColors.NightOnBackground,
-            surfaceVariant = PerchColors.NightBackground, onSurfaceVariant = PerchColors.NightMuted,
-            outline = PerchColors.NightMuted, error = PerchColors.NightCoral,
+            surface = PerchColors.NightSurface, onSurface = PerchColors.NightOnBackground,
+            surfaceVariant = PerchColors.NightSurface, onSurfaceVariant = PerchColors.NightMuted,
+            outline = PerchColors.NightMuted, error = PerchColors.NightRed,
         )
     } else {
         darkColorScheme(
-            primary = PerchColors.Yellow, onPrimary = Color.Black,
-            secondary = PerchColors.Blue, onSecondary = Color.White,
-            tertiary = PerchColors.Coral, onTertiary = Color.Black,
+            primary = PerchColors.Blue, onPrimary = Color.Black,
+            secondary = PerchColors.Blue, onSecondary = Color.Black,
+            tertiary = PerchColors.Orange, onTertiary = Color.Black,
             background = PerchColors.Background, onBackground = PerchColors.OnBackground,
             surface = PerchColors.Surface, onSurface = PerchColors.OnBackground,
             surfaceVariant = PerchColors.Surface, onSurfaceVariant = PerchColors.Muted,
-            outline = PerchColors.Muted, error = PerchColors.Coral,
+            outline = PerchColors.Muted, error = PerchColors.Red,
         )
     }
     MaterialTheme(colorScheme = colors, typography = PerchTypography, content = content)

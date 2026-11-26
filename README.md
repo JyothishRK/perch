@@ -34,4 +34,4 @@ Then:
 ./gradlew test
 ```
 
-Fonts: Space Grotesk and Inter (SIL Open Font License), bundled in `core/src/main/res/font`.
+Fonts: Oswald and Inter (SIL Open Font License), bundled in `core/src/main/res/font`.
