@@ -1,0 +1,58 @@
+package com.perch.timer
+
+import android.content.Context
+import androidx.room.Room
+import com.perch.core.alarms.AlarmsReader
+import com.perch.core.alarms.NextAlarm
+import com.perch.core.settings.SettingsRepository
+import com.perch.core.time.ClockTicker
+import dagger.Binds
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/** Next enabled alarm from Room; re-evaluated every minute so a fired repeating alarm moves on. */
+class RoomAlarmsReader @Inject constructor(dao: TimerDao, ticker: ClockTicker) : AlarmsReader {
+    override val nextAlarm: Flow<NextAlarm?> = combine(dao.observeAlarms(), ticker.now) { alarms, now ->
+        alarms.filter { it.enabled }
+            .map { NextAlarm(it.next(now), it.label.ifBlank { "Alarm" }) }
+            .minByOrNull { it.time }
+    }
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+object TimerDbModule {
+    @Provides @Singleton
+    fun db(@ApplicationContext context: Context): TimerDatabase =
+        Room.databaseBuilder(context, TimerDatabase::class.java, "timer.db").build()
+
+    @Provides
+    fun dao(db: TimerDatabase): TimerDao = db.dao()
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+interface TimerBindingsModule {
+    @Binds
+    fun alarmsReader(impl: RoomAlarmsReader): AlarmsReader
+}
+
+/** For receivers and the service (no @AndroidEntryPoint, same pattern as :core PageScaffold). */
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface TimerEntryPoint {
+    fun scheduler(): AlarmScheduler
+    fun settings(): SettingsRepository
+}
+
+internal fun Context.timerDeps(): TimerEntryPoint =
+    EntryPointAccessors.fromApplication(applicationContext, TimerEntryPoint::class.java)

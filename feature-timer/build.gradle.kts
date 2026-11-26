@@ -18,6 +18,10 @@ dependencies {
     implementation(project(":core")) // brings Compose, Material 3, Hilt, lifecycle (api)
     implementation(libs.hilt.android) // Hilt plugin requires a direct dependency
     ksp(libs.hilt.compiler)
+    implementation(libs.androidx.activity.compose) // RingingActivity.setContent, permission launcher
+    implementation(libs.room.runtime)
+    implementation(libs.room.ktx)
+    ksp(libs.room.compiler)
 
     testImplementation(libs.junit)
     testImplementation(libs.turbine)
