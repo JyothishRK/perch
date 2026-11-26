@@ -19,6 +19,7 @@ import android.os.UserManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
@@ -236,6 +237,7 @@ class RingService : Service() {
             )
             return NotificationCompat.Builder(context, channel)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                .setColor(com.perch.core.ui.PerchColors.Blue.toArgb())
                 .setContentTitle(ring.label)
                 .setContentText("Ringing")
                 .setCategory(NotificationCompat.CATEGORY_ALARM)

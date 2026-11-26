@@ -23,6 +23,9 @@ object PerchColors {
     val Surface = Color(0xFF1C1C1E)
     val OnBackground = Color(0xFFFFFFFF)
     val Muted = Color(0xFF8E8E93)
+    val Raised = Color(0xFF2C2C2E) // dialogs, menus, chips: one step above Surface
+    val Hairline = Color(0xFF38383A)
+    val BlueContainer = Color(0xFF1F3552) // tonal blue: selected chips, slider track, pressed fills
 
     // Night: StandBy-style red monochrome, dim, no blue light.
     val NightRed = Color(0xFFD9443A)
@@ -30,6 +33,9 @@ object PerchColors {
     val NightSurface = Color(0xFF140605)
     val NightOnBackground = Color(0xFFA8352C)
     val NightMuted = Color(0xFF7A2620)
+    val NightRaised = Color(0xFF1E0A08)
+    val NightHairline = Color(0xFF3A1512)
+    val NightContainer = Color(0xFF3A1512)
 }
 
 @OptIn(ExperimentalTextApi::class)
@@ -79,22 +85,44 @@ fun PerchTheme(night: Boolean = false, content: @Composable () -> Unit) {
     val colors = if (night) {
         darkColorScheme(
             primary = PerchColors.NightRed, onPrimary = Color.Black,
+            primaryContainer = PerchColors.NightContainer, onPrimaryContainer = PerchColors.NightOnBackground,
             secondary = PerchColors.NightRed, onSecondary = Color.Black,
+            secondaryContainer = PerchColors.NightContainer, onSecondaryContainer = PerchColors.NightOnBackground,
             tertiary = PerchColors.NightRed, onTertiary = Color.Black,
+            tertiaryContainer = PerchColors.NightContainer, onTertiaryContainer = PerchColors.NightOnBackground,
             background = PerchColors.NightBackground, onBackground = PerchColors.NightOnBackground,
             surface = PerchColors.NightSurface, onSurface = PerchColors.NightOnBackground,
             surfaceVariant = PerchColors.NightSurface, onSurfaceVariant = PerchColors.NightMuted,
-            outline = PerchColors.NightMuted, error = PerchColors.NightRed,
+            surfaceTint = PerchColors.NightRed,
+            inverseSurface = PerchColors.NightOnBackground, inverseOnSurface = Color.Black, inversePrimary = PerchColors.NightRed,
+            error = PerchColors.NightRed, onError = Color.Black,
+            errorContainer = PerchColors.NightContainer, onErrorContainer = PerchColors.NightOnBackground,
+            outline = PerchColors.NightMuted, outlineVariant = PerchColors.NightHairline, scrim = Color.Black,
+            surfaceBright = PerchColors.NightRaised, surfaceDim = PerchColors.NightBackground,
+            surfaceContainerLowest = PerchColors.NightBackground, surfaceContainerLow = PerchColors.NightSurface,
+            surfaceContainer = PerchColors.NightSurface, surfaceContainerHigh = PerchColors.NightRaised,
+            surfaceContainerHighest = PerchColors.NightRaised,
         )
     } else {
         darkColorScheme(
             primary = PerchColors.Blue, onPrimary = Color.Black,
+            primaryContainer = PerchColors.BlueContainer, onPrimaryContainer = PerchColors.OnBackground,
             secondary = PerchColors.Blue, onSecondary = Color.Black,
+            secondaryContainer = PerchColors.BlueContainer, onSecondaryContainer = PerchColors.OnBackground,
             tertiary = PerchColors.Orange, onTertiary = Color.Black,
+            tertiaryContainer = PerchColors.Raised, onTertiaryContainer = PerchColors.Orange,
             background = PerchColors.Background, onBackground = PerchColors.OnBackground,
             surface = PerchColors.Surface, onSurface = PerchColors.OnBackground,
             surfaceVariant = PerchColors.Surface, onSurfaceVariant = PerchColors.Muted,
-            outline = PerchColors.Muted, error = PerchColors.Red,
+            surfaceTint = PerchColors.Blue,
+            inverseSurface = PerchColors.OnBackground, inverseOnSurface = Color.Black, inversePrimary = PerchColors.Blue,
+            error = PerchColors.Red, onError = Color.Black,
+            errorContainer = PerchColors.Raised, onErrorContainer = PerchColors.Red,
+            outline = PerchColors.Muted, outlineVariant = PerchColors.Hairline, scrim = Color.Black,
+            surfaceBright = PerchColors.Raised, surfaceDim = PerchColors.Background,
+            surfaceContainerLowest = PerchColors.Background, surfaceContainerLow = PerchColors.Surface,
+            surfaceContainer = PerchColors.Surface, surfaceContainerHigh = PerchColors.Raised,
+            surfaceContainerHighest = PerchColors.Raised,
         )
     }
     MaterialTheme(colorScheme = colors, typography = PerchTypography, content = content)

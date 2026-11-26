@@ -101,7 +101,7 @@ private fun Frame(photo: Photo, vm: PhotoViewModel, onLongPress: (() -> Unit)?) 
                 Text(
                     caption,
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.padding(start = 28.dp, bottom = 20.dp),
                 )
             }
@@ -125,7 +125,7 @@ private fun ClockPill(vm: PhotoViewModel, modifier: Modifier) {
     Text(
         now.format(fmt),
         style = NumeralStyle.copy(fontSize = 22.sp),
-        color = Color.White,
+        color = MaterialTheme.colorScheme.onBackground,
         modifier = modifier.clip(RoundedCornerShape(50)).background(Color(0x99000000)).padding(horizontal = 14.dp, vertical = 4.dp),
     )
 }
