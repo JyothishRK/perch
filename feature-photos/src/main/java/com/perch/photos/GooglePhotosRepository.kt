@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
+import com.google.android.gms.auth.api.identity.ClearTokenRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
@@ -22,6 +23,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,9 +36,12 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.Response
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.io.IOException
@@ -105,10 +113,10 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
     fun onResumed() { nudge.trySend(Unit) }
 
     fun removeAll() {
-        val running = job
-        running?.cancel()
-        scope.launch {
-            running?.join()
+        val previous = job
+        // The delete becomes the current job, so startImport can't begin until it's done.
+        job = scope.launch {
+            previous?.cancelAndJoin()
             dir.deleteRecursively()
             refreshLibrary()
             _status.value = Status(message = "Removed all downloaded photos.")
@@ -132,6 +140,7 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
             val todo = itemsToDownload(listPicked(session.id), have.map { it.id }.toSet())
             dir.mkdirs()
             todo.forEachIndexed { i, item ->
+                currentCoroutineContext().ensureActive()
                 status("Downloading ${i + 1} of ${todo.size}")
                 if (download(item)) {
                     have += GPhoto(item.id, item.createTime, item.filename)
@@ -142,12 +151,13 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
             val skip = if (failed > 0) " $failed couldn't be downloaded." else ""
             _status.value = Status(message = if (todo.isEmpty()) "No new photos to add." else "Added $added photos.$skip")
         } catch (e: CancellationException) {
-            _status.value = Status(message = if (added > 0) "Stopped. Kept $added photos." else null)
+            stopped(added)
             throw e
         } catch (e: ImportError) {
             fail(e.message.orEmpty(), added)
         } catch (e: IOException) {
-            fail("Network problem talking to Google Photos.", added)
+            // Stop cancels the in-flight call, which surfaces here as an IOException.
+            if (currentCoroutineContext().isActive) fail("Network problem talking to Google Photos.", added) else stopped(added)
         } catch (e: Exception) {
             PerchLog.w(TAG, "import failed", e)
             fail("Google Photos import failed (${e.javaClass.simpleName}).", added)
@@ -190,24 +200,64 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
     private suspend fun download(item: PickedItem): Boolean {
         val target = File(dir, "${safeId(item.id)}.jpg")
         if (target.exists()) return true
-        val req = Request.Builder().url("${item.baseUrl}=w2048-h2048").header("Authorization", "Bearer ${token()}").build()
-        client.newCall(req).execute().use { r ->
+        send { t -> Request.Builder().url("${item.baseUrl}=w2048-h2048").header("Authorization", "Bearer $t").build() }.use { r ->
             if (r.code == 401 || r.code == 403) throw ImportError(httpMessage(r.code))
             if (!r.isSuccessful) { PerchLog.w(TAG, "download HTTP ${r.code}"); return false }
             val tmp = File(dir, "${safeId(item.id)}.part")
-            tmp.outputStream().use { r.body.byteStream().copyTo(it) }
-            return tmp.renameTo(target)
+            try {
+                val out = try { tmp.outputStream() } catch (e: IOException) { throw ImportError(STORAGE_FULL) }
+                out.use {
+                    val input = r.body.byteStream()
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buf) // network errors stay IOExceptions
+                        if (n < 0) break
+                        try { out.write(buf, 0, n) } catch (e: IOException) { throw ImportError(STORAGE_FULL) }
+                    }
+                }
+                return tmp.renameTo(target)
+            } finally {
+                tmp.delete() // no-op after a successful rename
+            }
         }
     }
 
     private suspend fun call(method: String, url: String, body: RequestBody? = null): String {
-        val req = Request.Builder().url(url).header("Authorization", "Bearer ${token()}").method(method, body).build()
-        client.newCall(req).execute().use { r ->
+        send { t -> Request.Builder().url(url).header("Authorization", "Bearer $t").method(method, body).build() }.use { r ->
             if (!r.isSuccessful) {
                 PerchLog.w(TAG, "$method ${url.substringBefore('?').substringAfter(API)} HTTP ${r.code}")
                 throw ImportError(httpMessage(r.code))
             }
             return r.body.string()
+        }
+    }
+
+    /** Sends with a Bearer token; on 401 clears the cached token and retries once. Cancellation cancels the call. */
+    private suspend fun send(build: (String) -> Request): Response {
+        val first = await(client.newCall(build(token())))
+        if (first.code != 401) return first
+        first.close()
+        clearToken()
+        return await(client.newCall(build(token())))
+    }
+
+    private suspend fun await(call: Call): Response = suspendCancellableCoroutine { c ->
+        c.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) { c.resumeWithException(e) }
+            override fun onResponse(call: Call, response: Response) { c.resume(response) { _, r, _ -> r.close() } }
+        })
+    }
+
+    private suspend fun clearToken() {
+        val t = token ?: return
+        token = null
+        try {
+            withContext(Dispatchers.Main) { Identity.getAuthorizationClient(app).clearToken(ClearTokenRequest.builder().setToken(t).build()).await() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            PerchLog.w(TAG, "clearToken failed: ${e.javaClass.simpleName}")
         }
     }
 
@@ -253,6 +303,8 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
 
     private fun status(message: String) { _status.value = Status(running = true, message = message) }
 
+    private fun stopped(kept: Int) { _status.value = Status(message = if (kept > 0) "Stopped. Kept $kept photos." else null) }
+
     private fun fail(message: String, kept: Int) {
         _status.value = Status(message = message + if (kept > 0) " Kept $kept photos." else "", isError = true)
     }
@@ -270,6 +322,7 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
         private const val DEFAULT_POLL_MS = 5_000L
         private const val DEFAULT_TIMEOUT_MS = 30 * 60_000L
         private const val TOKEN_REUSE_MS = 10 * 60_000L
+        private const val STORAGE_FULL = "Phone storage is full. Free up space, then tap Add photos to continue."
         private val JSON = "application/json".toMediaType()
 
         internal fun authMessage(e: Exception): String = when ((e as? ApiException)?.statusCode) {

@@ -26,6 +26,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -45,6 +47,7 @@ internal suspend fun SettingsRepository.saveFolder(context: Context, uri: Uri) {
     setPhotoFolderUri(uri.toString())
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class PhotoViewModel @Inject constructor(
     @ApplicationContext private val app: Context,
@@ -61,32 +64,43 @@ class PhotoViewModel @Inject constructor(
     private val tick = MutableStateFlow(0)
     private var photos = emptyList<Photo>()
     private var rotation: PhotoRotation? = null
+    private var lastKey: Triple<Boolean, String?, Boolean>? = null
 
     private val active = combine(visibility.isVisible(Page.PHOTOS), resumed) { a, b -> a && b }.distinctUntilChanged()
 
     init {
         viewModelScope.launch {
-            // google.library changes as an import lands photos, so the frame picks them up.
-            combine(settings.photoSource, settings.photoFolderUri, settings.photoShuffle, reload, google.library) { src, uri, shuffle, _, _ ->
+            // google.library changes as an import lands photos; only the Google source listens to it.
+            val library = settings.photoSource.flatMapLatest { if (it == PhotoSource.AMBIENT) google.library else flowOf(null) }
+            combine(settings.photoSource, settings.photoFolderUri, settings.photoShuffle, reload, library) { src, uri, shuffle, _, _ ->
                 Triple(src == PhotoSource.AMBIENT, uri, shuffle)
             }
-                .collectLatest { (fromGoogle, uri, shuffle) ->
+                .collectLatest { key ->
+                    val (fromGoogle, uri, shuffle) = key
                     if (!fromGoogle && uri == null && ContextCompat.checkSelfPermission(app, readImagesPermission) != PackageManager.PERMISSION_GRANTED) {
+                        rotation = null
                         _state.value = PhotoUiState.Empty(noPermission = true)
                         return@collectLatest
                     }
-                    photos = withContext(Dispatchers.IO) {
+                    val loaded = withContext(Dispatchers.IO) {
                         val provider = if (fromGoogle) GooglePhotosProvider(google.dir) else LocalFolderProvider(app, uri)
                         runCatching { provider.list() }
                             .onFailure { PerchLog.w("Photos", "list failed", it) }
                             .getOrDefault(emptyList())
                     }
-                    if (photos.isEmpty()) {
+                    if (loaded.isEmpty()) {
+                        photos = loaded
+                        rotation = null
                         _state.value = PhotoUiState.Empty(noPermission = false, google = fromGoogle)
                         return@collectLatest
                     }
-                    val r = PhotoRotation(photos.size, shuffle).also { rotation = it }
-                    show(r.next())
+                    // An import only appends: keep the slideshow where it is and add the new photos to it.
+                    val prev = rotation
+                    val grew = prev != null && key == lastKey && loaded.size > photos.size && loaded.subList(0, photos.size) == photos
+                    photos = loaded
+                    lastKey = key
+                    val r = if (grew) prev!!.also { it.grow(loaded.size) }
+                    else PhotoRotation(loaded.size, shuffle).also { rotation = it; show(it.next()) }
                     combine(settings.photoIntervalSec, active, tick) { sec, a, _ -> sec to a }.collectLatest { (sec, a) ->
                         // Restarted by interval/visibility changes and by manual swipes (tick).
                         while (a) { delay(sec * 1000L); show(r.next()) }
