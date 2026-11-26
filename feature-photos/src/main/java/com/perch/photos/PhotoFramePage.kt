@@ -47,28 +47,19 @@ import com.perch.core.ui.PageScaffold
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
+import java.time.LocalDate
 
 @Composable
 fun PhotoFramePage(vm: PhotoViewModel = hiltViewModel(), onLongPress: (() -> Unit)? = null) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.setResumed(true) }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { vm.setResumed(false) }
     val state by vm.state.collectAsStateWithLifecycle()
-    val ambient by vm.ambientSelected.collectAsStateWithLifecycle()
 
     PageScaffold(showCornerClock = false) {
         when (val s = state) {
             PhotoUiState.Loading -> Unit
-            is PhotoUiState.Empty -> EmptyTile(s.noPermission, vm)
+            is PhotoUiState.Empty -> if (s.google) GoogleEmptyTile(vm.google) else EmptyTile(s.noPermission, vm)
             is PhotoUiState.Showing -> Frame(s.photo, vm, onLongPress)
-        }
-        if (ambient) {
-            Text(
-                "Google Photos not available yet · using local folder",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.align(Alignment.TopStart).padding(top = 20.dp, start = 28.dp),
-            )
         }
         if (state !is PhotoUiState.Empty) ClockPill(vm, Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 24.dp))
     }
@@ -118,8 +109,13 @@ private fun Frame(photo: Photo, vm: PhotoViewModel, onLongPress: (() -> Unit)?) 
     }
 }
 
-private fun formatDate(millis: Long): String =
-    DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()))
+private val captionDate = DateTimeFormatter.ofPattern("d MMM yyyy")
+
+/** "12 Mar 2021 · 5 years ago": the memory-lane caption. */
+private fun formatDate(millis: Long): String {
+    val day = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate()
+    return "${captionDate.format(day)} · ${agoLabel(day, LocalDate.now())}"
+}
 
 @Composable
 private fun ClockPill(vm: PhotoViewModel, modifier: Modifier) {
@@ -166,6 +162,28 @@ private fun EmptyTile(noPermission: Boolean, vm: PhotoViewModel) {
                     else -> permission.launch(readImagesPermission)
                 }
             }) { Text(if (!noPermission) "Choose folder" else if (denied) "Open settings" else "Allow access") }
+        }
+    }
+}
+
+@Composable
+private fun GoogleEmptyTile(google: GooglePhotosRepository) {
+    val add = rememberGooglePhotosImport(google)
+    val status by google.status.collectAsStateWithLifecycle()
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surface).padding(horizontal = 40.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("Add your memories", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onBackground)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                status.message ?: "Pick photos from Google Photos (up to 2,000 at a time).",
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (status.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(20.dp))
+            Button(onClick = add, enabled = !status.running) { Text("Add photos from Google Photos") }
         }
     }
 }

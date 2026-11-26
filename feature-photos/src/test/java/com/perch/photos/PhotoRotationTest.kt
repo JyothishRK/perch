@@ -45,4 +45,19 @@ class PhotoRotationTest {
         val r = PhotoRotation(1, true)
         assertEquals(0, r.next()); assertEquals(0, r.next())
     }
+
+    @Test fun growKeepsHistoryAndAddsNewPhotos() {
+        val seq = PhotoRotation(3, shuffle = false)
+        assertEquals(listOf(0, 1), List(2) { seq.next() })
+        seq.grow(5)
+        assertEquals(listOf(2, 3, 4, 0), List(4) { seq.next() })
+
+        val r = PhotoRotation(4, shuffle = true, random = Random(5))
+        val first = List(2) { r.next()!! }
+        r.grow(6)
+        val restOfCycle = List(4) { r.next()!! }
+        assertEquals((0 until 6).toSet(), (first + restOfCycle).toSet())
+        repeat(3) { r.previous() }
+        assertEquals(first[1], r.previous()) // history from before grow() is intact
+    }
 }
