@@ -229,8 +229,9 @@ internal fun Pill(text: String, modifier: Modifier = Modifier, selected: Boolean
         color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surface,
         contentColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
     ) {
-        Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-            Text(text, style = MaterialTheme.typography.bodyLarge)
+        Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+            // One line always: on narrow panes "Custom" wrapped to "Custo/m".
+            Text(text, style = MaterialTheme.typography.bodyLarge, maxLines = 1, softWrap = false)
         }
     }
 }

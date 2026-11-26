@@ -246,7 +246,9 @@ class RingService : Service() {
                 .setOngoing(true)
                 .setFullScreenIntent(open, true)
                 .setContentIntent(open)
-                .setDeleteIntent(action(ACTION_STOP, 3))
+                // Only the fallback ring may be stopped by dismissing it. Some OEMs (seen on realme) clear the
+                // service's notification when the full-screen activity shows, which must not silence the alarm.
+                .apply { if (channel == CHANNEL_FALLBACK) setDeleteIntent(action(ACTION_STOP, 3)) }
                 .setTimeoutAfter(AUTO_STOP_MS) // only matters for the fallback; the service removes its own
                 .apply { if (ring.snooze) addAction(0, "Snooze 5 min", action(ACTION_SNOOZE, 1)) }
                 .addAction(0, "Stop", action(ACTION_STOP, 2))
