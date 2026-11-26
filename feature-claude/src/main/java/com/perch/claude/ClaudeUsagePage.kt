@@ -2,7 +2,8 @@ package com.perch.claude
 
 import android.text.format.DateFormat
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,7 +68,7 @@ fun ClaudeUsagePage(onOpenSettings: (() -> Unit)? = null) {
                     ClaudeUiState.Reconnect ->
                         Message("Reconnect Claude", "Your Claude session has expired.", settingsLink = true, onOpenSettings)
                     ClaudeUiState.Unavailable -> Message("Usage unavailable", "claude.ai didn't return usage. Pull to retry.")
-                    is ClaudeUiState.Shown -> UsageView(s, onTap = { vm.refresh() })
+                    is ClaudeUiState.Shown -> UsageView(s, onTap = { vm.refresh() }, onLongPress = onOpenSettings)
                 }
             }
         }
@@ -98,12 +99,13 @@ private fun Message(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun UsageView(s: ClaudeUiState.Shown, onTap: () -> Unit) {
+private fun UsageView(s: ClaudeUiState.Shown, onTap: () -> Unit, onLongPress: (() -> Unit)?) {
     val now = s.now
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column(
-        Modifier.fillMaxSize().clickable(onClick = onTap).padding(horizontal = 48.dp, vertical = 24.dp),
+        Modifier.fillMaxSize().combinedClickable(onClick = onTap, onLongClick = onLongPress).padding(horizontal = 48.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         Text(

@@ -9,7 +9,8 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.io.IOException
+import com.perch.core.log.PerchLog
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -38,19 +39,24 @@ internal class ClaudeApi(
         get(sessionKey, "api/organizations/$orgUuid/usage")
 
     private suspend fun get(sessionKey: String, path: String): ApiResult = withContext(Dispatchers.IO) {
-        val request = Request.Builder()
-            .url(base.newBuilder().addPathSegments(path).build())
-            .header("Cookie", "sessionKey=$sessionKey")
-            .header("User-Agent", userAgent())
-            .header("Accept", "application/json")
-            .build()
         try {
+            val request = Request.Builder()
+                .url(base.newBuilder().addPathSegments(path).build())
+                .header("Cookie", "sessionKey=$sessionKey")
+                .header("User-Agent", userAgent())
+                .header("Accept", "application/json")
+                .build()
             client.newCall(request).execute().use { r ->
                 val body = r.body.string()
                 classify(r.code, r.header("Content-Type"), r.header("cf-mitigated") != null, body)
             }
-        } catch (e: IOException) {
+        } catch (e: java.io.IOException) {
             ApiResult.Err(FetchError.TRANSIENT, 0)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            PerchLog.w("ClaudeApi", "request failed: ${e.javaClass.simpleName}") // never log the key
+            ApiResult.Err(FetchError.UNAVAILABLE, 0)
         }
     }
 
@@ -73,3 +79,12 @@ internal fun classify(code: Int, contentType: String?, cfMitigated: Boolean, bod
     }
     return ApiResult.Err(error, code)
 }
+
+/** Cleans a pasted key (whitespace, quotes, "sessionKey=" prefix); null if blank or not printable ASCII (0x21..0x7E). */
+internal fun normalizeSessionKey(raw: String): String? {
+    val key = raw.trim().trim('"', '\'', '\u201C', '\u201D', '\u2018', '\u2019').trim()
+        .removePrefix("sessionKey=").substringBefore(';').trim().trim('"', '\'')
+    return key.takeIf { isValidSessionKey(it) }
+}
+
+internal fun isValidSessionKey(key: String): Boolean = key.isNotEmpty() && key.all { it.code in 0x21..0x7E }

@@ -102,6 +102,10 @@ class PhotoViewModel @Inject constructor(
     fun next() { rotation?.let { show(it.next()); tick.value++ } }
     fun previous() { rotation?.let { show(it.previous()); tick.value++ } }
     fun refresh() { reload.value++ }
-    fun setResumed(value: Boolean) { resumed.value = value }
+    fun setResumed(value: Boolean) {
+        resumed.value = value
+        // Returning from system Settings after granting access: re-check.
+        if (value && (_state.value as? PhotoUiState.Empty)?.noPermission == true) reload.value++
+    }
     fun onFolderPicked(uri: Uri) { viewModelScope.launch { settings.saveFolder(app, uri) } }
 }

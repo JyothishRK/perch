@@ -177,8 +177,20 @@ class NowPlayingViewModel @Inject constructor(
     /** Tap on art: session's own activity if it has one, else the package's launcher. */
     fun openSource(t: Track) {
         val pi = t.sessionActivity
-        if (pi != null && runCatching { pi.send() }.isSuccess) return
+        if (pi != null && runCatching { sendForeground(pi) }.isSuccess) return
         launchApp(t.packageName)
+    }
+
+    private fun sendForeground(pi: android.app.PendingIntent) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            // targetSdk 34+ blocks background-activity-start by default; we are in the foreground.
+            val opts = android.app.ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(
+                android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED,
+            )
+            pi.send(ctx, 0, null, null, null, null, opts.toBundle())
+        } else {
+            pi.send()
+        }
     }
 
     fun launchApp(pkg: String) {

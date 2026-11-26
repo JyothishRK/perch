@@ -24,6 +24,9 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:label="Perch"
         android:theme="@style/Theme.Perch"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:supportsRtl="true">
         <activity
             android:name=".MainActivity"

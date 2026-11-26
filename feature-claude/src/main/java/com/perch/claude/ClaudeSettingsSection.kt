@@ -124,7 +124,7 @@ private fun PasteKey(onSubmit: (String, (Boolean) -> Unit) -> Unit, reconnect: B
             label = { Text("sessionKey") },
             singleLine = true,
             isError = error,
-            supportingText = if (error) ({ Text("That doesn't look like a session key.") }) else null,
+            supportingText = if (error) ({ Text("Invalid key: it has spaces or non-ASCII characters. Re-copy it.") }) else null,
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
             modifier = Modifier.weight(1f),
@@ -144,6 +144,8 @@ private fun LoginDialog(onKey: (String) -> Unit, onDismiss: () -> Unit) {
         while (true) {
             sessionKeyFrom(CookieManager.getInstance().getCookie(CLAUDE_URL))?.let {
                 onKey(it)
+                // Don't leave the sessionKey in WebView's plaintext cookie store.
+                CookieManager.getInstance().apply { removeAllCookies(null); flush() }
                 return@LaunchedEffect
             }
             delay(1_000)

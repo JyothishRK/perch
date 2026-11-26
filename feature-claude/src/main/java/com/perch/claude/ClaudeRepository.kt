@@ -105,6 +105,10 @@ internal class ClaudeRepository @Inject internal constructor(
             return
         }
         if (!settings.claudeEnabled.first()) return
+        if (!isValidSessionKey(key)) { // corrupt stored key: ask for a new one instead of crashing
+            mem.update { it.copy(error = FetchError.AUTH) }
+            return
+        }
 
         _refreshing.value = true
         try {
@@ -170,10 +174,9 @@ internal class ClaudeRepository @Inject internal constructor(
         scope.launch { refresh(force = true) }
     }
 
-    /** Accepts the raw cookie value or a pasted "sessionKey=..." pair. Returns false if blank. */
+    /** Accepts the raw cookie value or a pasted "sessionKey=..." pair. Returns false if blank or not a plausible key. */
     suspend fun connect(raw: String): Boolean {
-        val key = raw.trim().removePrefix("sessionKey=").substringBefore(';').trim()
-        if (key.isEmpty() || key.any { it.isWhitespace() }) return false
+        val key = normalizeSessionKey(raw) ?: return false
         secrets.put(SecretKey.CLAUDE_SESSION_KEY, key)
         settings.setClaudeOrgUuid(null)
         settings.setClaudePlanName(null)

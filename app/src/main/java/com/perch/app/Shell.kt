@@ -104,7 +104,7 @@ private fun Pager(state: PagerState, onLongPress: () -> Unit) {
             Page.TIMER -> TimerPage()
             Page.MEDIA -> NowPlayingPage()
             Page.CLAUDE -> ClaudeUsagePage(onOpenSettings = onLongPress)
-            Page.PHOTOS -> PhotoFramePage()
+            Page.PHOTOS -> PhotoFramePage(onLongPress = onLongPress)
         }
     }
 }

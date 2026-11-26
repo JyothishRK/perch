@@ -65,8 +65,9 @@ class MainActivity : ComponentActivity() {
             addAction(Intent.ACTION_POWER_DISCONNECTED)
         }
         registerReceiver(powerReceiver, filter) // system broadcast; no export flag needed
-        val bm = getSystemService(BATTERY_SERVICE) as BatteryManager
-        applyKeepOn(bm.isCharging)
+        // isCharging is false when plugged at 100% / held at 80%; EXTRA_PLUGGED covers those.
+        val sticky = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        applyKeepOn((sticky?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0)
     }
 
     override fun onStop() {

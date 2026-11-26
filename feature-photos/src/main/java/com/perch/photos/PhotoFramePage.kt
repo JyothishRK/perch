@@ -50,7 +50,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 @Composable
-fun PhotoFramePage(vm: PhotoViewModel = hiltViewModel()) {
+fun PhotoFramePage(vm: PhotoViewModel = hiltViewModel(), onLongPress: (() -> Unit)? = null) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.setResumed(true) }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { vm.setResumed(false) }
     val state by vm.state.collectAsStateWithLifecycle()
@@ -60,7 +60,7 @@ fun PhotoFramePage(vm: PhotoViewModel = hiltViewModel()) {
         when (val s = state) {
             PhotoUiState.Loading -> Unit
             is PhotoUiState.Empty -> EmptyTile(s.noPermission, vm)
-            is PhotoUiState.Showing -> Frame(s.photo, vm)
+            is PhotoUiState.Showing -> Frame(s.photo, vm, onLongPress)
         }
         if (ambient) {
             Text(
@@ -75,7 +75,7 @@ fun PhotoFramePage(vm: PhotoViewModel = hiltViewModel()) {
 }
 
 @Composable
-private fun Frame(photo: Photo, vm: PhotoViewModel) {
+private fun Frame(photo: Photo, vm: PhotoViewModel, onLongPress: (() -> Unit)?) {
     val context = LocalContext.current
     val loader = remember { photoImageLoader(context) }
     // Preload the next photo before swapping so the cross-fade never shows a blank frame.
@@ -89,7 +89,7 @@ private fun Frame(photo: Photo, vm: PhotoViewModel) {
 
     Box(
         Modifier.fillMaxSize()
-            .pointerInput(Unit) { detectTapGestures { overlay = !overlay } }
+            .pointerInput(Unit) { detectTapGestures(onLongPress = { onLongPress?.invoke() }, onTap = { overlay = !overlay }) }
             // Vertical only: horizontal swipes are left to the pager.
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
