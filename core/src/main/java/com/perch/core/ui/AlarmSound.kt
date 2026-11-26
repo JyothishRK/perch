@@ -42,7 +42,10 @@ fun rememberAlarmSoundPicker(current: String?, onPicked: (String?) -> Unit): () 
 
 /** Display title of the tone. null [uri] = default tone, shown as "$nullLabel (title)". Blocking: call off the main thread. */
 fun alarmSoundTitle(context: Context, uri: String?, nullLabel: String): String {
-    val defaultUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-    val title = RingtoneManager.getRingtone(context, uri?.let(Uri::parse) ?: defaultUri)?.getTitle(context) ?: "Unknown"
+    // The "default" alias titles itself "Default (X)"; resolve the actual tone so the label isn't doubled.
+    val target = uri?.let(Uri::parse)
+        ?: RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_ALARM)
+        ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+    val title = RingtoneManager.getRingtone(context, target)?.getTitle(context) ?: "Unknown"
     return if (uri == null) "$nullLabel ($title)" else title
 }
