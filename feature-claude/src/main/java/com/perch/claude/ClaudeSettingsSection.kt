@@ -1,7 +1,11 @@
 package com.perch.claude
 
 import android.annotation.SuppressLint
+import android.os.Message
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
@@ -22,14 +26,18 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -40,6 +48,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import java.net.URI
 
 /** Settings block owned by this feature; hosted by the app's SettingsScreen. */
 @Composable
@@ -49,6 +58,7 @@ fun ClaudeSettingsSection() {
     val settings by vm.settingsState.collectAsStateWithLifecycle()
     val connected = settings.connected
     var showLogin by rememberSaveable { mutableStateOf(false) }
+    var focusKey by remember { mutableIntStateOf(0) }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
 
     LaunchedEffect(connected) { if (connected) vm.loadOrgs() }
@@ -74,19 +84,27 @@ fun ClaudeSettingsSection() {
             }
         }
 
-        PasteKey(onSubmit = vm::connect, reconnect = connected)
+        PasteKey(onSubmit = vm::connect, reconnect = connected, focusSignal = focusKey)
 
+        Text(
+            "No computer? Sign in by email inside Perch. Google sign-in is blocked by Google inside apps.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = muted,
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(onClick = { showLogin = true }) { Text("Sign in with email link") }
+            OutlinedButton(onClick = { showLogin = true }) { Text("Sign in with email") }
             if (connected) TextButton(onClick = { vm.disconnect() }) { Text("Disconnect") }
         }
     }
 
     if (showLogin) {
         LoginDialog(
-            onKey = { key ->
-                vm.connect(key)
+            onKey = { key, onFail ->
+                vm.connect(key) { ok -> if (ok) showLogin = false else onFail() }
+            },
+            onUsePasteKey = {
                 showLogin = false
+                focusKey++
             },
             onDismiss = { showLogin = false },
         )
@@ -102,18 +120,23 @@ private fun statusLine(state: ClaudeUiState, connected: Boolean): String = when 
 }
 
 @Composable
-private fun PasteKey(onSubmit: (String, (Boolean) -> Unit) -> Unit, reconnect: Boolean) {
+private fun PasteKey(onSubmit: (String, (Boolean) -> Unit) -> Unit, reconnect: Boolean, focusSignal: Int) {
     var value by remember { mutableStateOf("") }
     var error by remember { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(focusSignal) { if (focusSignal > 0) focus.requestFocus() }
     val submit = {
         onSubmit(value) { ok ->
             error = !ok
             if (ok) value = ""
         }
     }
+    Text("Paste session key (works with Google accounts)", style = MaterialTheme.typography.titleSmall)
     Text(
-        "Open claude.ai in a desktop browser and sign in. Open DevTools > Application > Cookies > " +
-            "https://claude.ai, copy the value of sessionKey and paste it here.",
+        "1. On a computer, open claude.ai in Chrome and sign in (Google is fine).\n" +
+            "2. Open DevTools (F12) > Application > Cookies > https://claude.ai.\n" +
+            "3. Click sessionKey and copy its Value.\n" +
+            "4. Send it to this phone, paste it below and tap Connect.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -127,58 +150,180 @@ private fun PasteKey(onSubmit: (String, (Boolean) -> Unit) -> Unit, reconnect: B
             supportingText = if (error) ({ Text("Invalid key: it has spaces or non-ASCII characters. Re-copy it.") }) else null,
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).focusRequester(focus),
         )
         Button(onClick = submit, enabled = value.isNotBlank()) { Text(if (reconnect) "Replace key" else "Connect") }
     }
 }
 
 /**
- * Secondary path: claude.ai login in a WebView, for email-link accounts. Google sign-in is blocked
- * in WebViews. Polls CookieManager for the sessionKey cookie and hands it over once it appears.
+ * Secondary path: claude.ai email login in a WebView. Everything has to happen in this WebView so the
+ * sessionKey lands in the app's cookie store: http(s) navigation stays here, other schemes (intent:,
+ * market:) are dropped instead of opening the Claude app or Chrome. The email link opens in the
+ * phone's mail app/browser if tapped, so the user copies it and pastes it here instead. Google
+ * sign-in is refused by Google in WebViews (disallowed_useragent); we only point to the paste path.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun LoginDialog(onKey: (String) -> Unit, onDismiss: () -> Unit) {
-    LaunchedEffect(Unit) {
-        while (true) {
-            sessionKeyFrom(CookieManager.getInstance().getCookie(CLAUDE_URL))?.let {
-                onKey(it)
+private fun LoginDialog(onKey: (String, onFail: () -> Unit) -> Unit, onUsePasteKey: () -> Unit, onDismiss: () -> Unit) {
+    var webView by remember { mutableStateOf<WebView?>(null) }
+    var popup by remember { mutableStateOf<WebView?>(null) }
+    var keyRejected by remember { mutableStateOf(false) }
+    var onGoogle by remember { mutableStateOf(false) }
+    var link by remember { mutableStateOf("") }
+    var linkError by remember { mutableStateOf(false) }
+    var done by remember { mutableStateOf(false) }
+    val capture = {
+        if (!done) {
+            readSessionKey()?.let {
+                done = true
+                onKey(it) { keyRejected = true }
                 // Don't leave the sessionKey in WebView's plaintext cookie store.
-                CookieManager.getInstance().apply { removeAllCookies(null); flush() }
-                return@LaunchedEffect
+                clearWebLogin(webView)
             }
+        }
+    }
+    // Start clean (no stale sessionKey from an earlier attempt) and wipe again on every exit.
+    DisposableEffect(Unit) {
+        clearWebLogin(null)
+        onDispose { clearWebLogin(webView) }
+    }
+    LaunchedEffect(Unit) {
+        while (!done) {
+            capture()
             delay(1_000)
         }
     }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(
+            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Google sign-in won't work here. Use your email; if you get a code, enter it here.",
+                    "Enter your email. Don't tap the link in the email: long-press it, copy it, paste it below. " +
+                        "If you get a code, enter it on the page.",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onDismiss) { Text("Cancel") }
+                TextButton(onClick = onDismiss) { Text("Close") }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = link,
+                    onValueChange = { link = it; linkError = false },
+                    label = { Text("Login link from email") },
+                    singleLine = true,
+                    isError = linkError,
+                    supportingText = if (linkError) ({ Text("Paste the claude.ai link from the email.") }) else null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                    modifier = Modifier.weight(1f),
+                )
+                Button(enabled = link.isNotBlank(), onClick = {
+                    val url = loginLinkFrom(link)
+                    linkError = url == null
+                    if (url != null) webView?.loadUrl(url)
+                }) { Text("Open") }
+            }
+            if (keyRejected) {
+                Text(
+                    "Signed in, but Perch couldn't use the session key it got. Close this and paste the key instead.",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            if (onGoogle) {
+                Column(
+                    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "Google sign-in doesn't work inside apps. Use Paste session key instead.",
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Button(onClick = onUsePasteKey) { Text("Paste session key") }
+                }
             }
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).apply {
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
-                        webViewClient = WebViewClient()
                         CookieManager.getInstance().setAcceptCookie(true)
+                        webViewClient = object : WebViewClient() {
+                            // false = load here; true = drop it. Never hand off to another app or site.
+                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                val url = request.url.toString()
+                                return !isWebUrl(url) || (request.isForMainFrame && !isAllowedLoginUrl(url))
+                            }
+
+                            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                                onGoogle = isGoogleSignIn(url)
+                            }
+
+                            override fun onPageFinished(view: WebView, url: String?) {
+                                onGoogle = isGoogleSignIn(url)
+                                capture()
+                            }
+                        }
+                        // Popups (window.open / target=_blank) load in this same WebView.
+                        settings.setSupportMultipleWindows(true)
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+                                if (!isUserGesture) return false
+                                popup?.destroy()
+                                val p = WebView(view.context)
+                                p.webViewClient = object : WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
+                                        val url = request.url.toString()
+                                        if (!isWebUrl(url)) return true // e.g. about:blank before the real URL
+                                        if (isAllowedLoginUrl(url)) view.loadUrl(url)
+                                        v.post { v.destroy(); if (popup === v) popup = null }
+                                        return true
+                                    }
+                                }
+                                popup = p
+                                (resultMsg.obj as WebView.WebViewTransport).webView = p
+                                resultMsg.sendToTarget()
+                                return true
+                            }
+
+                            override fun onCloseWindow(window: WebView) {
+                                if (window === popup) popup = null
+                                window.destroy()
+                            }
+                        }
                         loadUrl("$CLAUDE_URL/login")
+                        webView = this
                     }
                 },
-                onRelease = { it.destroy() },
-                modifier = Modifier.fillMaxSize(),
+                onRelease = {
+                    popup?.destroy()
+                    popup = null
+                    clearWebLogin(it)
+                    it.destroy()
+                    webView = null
+                },
+                modifier = Modifier.fillMaxWidth().weight(1f),
             )
         }
     }
 }
 
 private const val CLAUDE_URL = "https://claude.ai"
+private val CLAUDE_COOKIE_URLS = listOf(CLAUDE_URL, "https://www.claude.ai")
+
+/** Wipes everything the login WebView keeps on disk: cookies (incl. sessionKey), web storage, cache. */
+private fun clearWebLogin(view: WebView?) {
+    CookieManager.getInstance().apply { removeAllCookies(null); flush() }
+    WebStorage.getInstance().deleteAllData()
+    view?.clearCache(true)
+}
+
+private fun readSessionKey(): String? = CookieManager.getInstance().let { cm ->
+    CLAUDE_COOKIE_URLS.firstNotNullOfOrNull { sessionKeyFrom(cm.getCookie(it)) }
+}
 
 /** Extracts sessionKey from a "a=1; sessionKey=...; b=2" cookie header string. */
 internal fun sessionKeyFrom(cookies: String?): String? = cookies?.split(';')
@@ -186,3 +331,38 @@ internal fun sessionKeyFrom(cookies: String?): String? = cookies?.split(';')
     ?.firstOrNull { it.startsWith("sessionKey=") }
     ?.removePrefix("sessionKey=")
     ?.takeIf { it.isNotBlank() }
+
+private val LOGIN_LINK_HOSTS = listOf("claude.ai", "anthropic.com")
+private val NAV_HOSTS = LOGIN_LINK_HOSTS + listOf("accounts.google.com", "google.com")
+
+private fun hostIn(host: String?, hosts: List<String>): Boolean =
+    host != null && hosts.any { host == it || host.endsWith(".$it") }
+
+/**
+ * Top-level navigation the login WebView may follow: https on claude.ai/anthropic.com, plus Google's
+ * sign-in hosts so the "Google doesn't work here" banner can show. Everything else is dropped.
+ */
+internal fun isAllowedLoginUrl(url: String?): Boolean {
+    val uri = runCatching { URI(url?.trim()) }.getOrNull() ?: return false
+    return uri.scheme.equals("https", true) && hostIn(uri.host?.lowercase(), NAV_HOSTS)
+}
+
+private fun hostOf(url: String?): String? = runCatching { URI(url?.trim()).host?.lowercase() }.getOrNull()
+
+internal fun isWebUrl(url: String?): Boolean =
+    runCatching { URI(url?.trim()).scheme?.lowercase() }.getOrNull() in setOf("http", "https")
+
+/** Google's account pages, where WebView sign-in is refused. */
+internal fun isGoogleSignIn(url: String?): Boolean = hostOf(url)?.let { it == "accounts.google.com" } ?: false
+
+/**
+ * The pasted email link, if it is an https link to claude.ai or anthropic.com (or a subdomain, in
+ * case the mail wraps it in a click-tracking redirect there). Anything else is refused so a pasted
+ * link can't steer the login WebView to another site. Tolerates surrounding text/space.
+ */
+internal fun loginLinkFrom(pasted: String): String? {
+    val url = pasted.trim().split(Regex("\\s+")).firstOrNull { it.startsWith("https://", ignoreCase = true) } ?: return null
+    val uri = runCatching { URI(url) }.getOrNull() ?: return null
+    val host = uri.host?.lowercase() ?: return null
+    return url.takeIf { uri.scheme.equals("https", true) && hostIn(host, LOGIN_LINK_HOSTS) }
+}
