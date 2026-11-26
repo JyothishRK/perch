@@ -1,15 +1,187 @@
 package com.perch.claude
 
+import android.text.format.DateFormat
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.perch.core.ui.NumeralStyle
 import com.perch.core.ui.PageScaffold
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
+
+/**
+ * Page 4. [onOpenSettings] is optional: when the shell passes it, the "Connect" states show a
+ * button; otherwise they point at the long-press that opens Settings.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ClaudeUsagePage(onOpenSettings: (() -> Unit)? = null) {
+    val vm: ClaudeViewModel = hiltViewModel()
+    val state by vm.state.collectAsStateWithLifecycle()
+    val refreshing by vm.refreshing.collectAsStateWithLifecycle()
+
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(owner) { owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { vm.pollWhileVisible() } }
+
+    PageScaffold(showCornerClock = true) {
+        PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refresh() }, modifier = Modifier.fillMaxSize()) {
+            // Scrollable so the pull gesture reaches PullToRefreshBox.
+            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                when (val s = state) {
+                    ClaudeUiState.Loading -> Message("Loading usage…")
+                    ClaudeUiState.NotConnected ->
+                        Message("Connect Claude", "Paste your claude.ai session key in Settings.", settingsLink = true, onOpenSettings)
+                    ClaudeUiState.Reconnect ->
+                        Message("Reconnect Claude", "Your Claude session has expired.", settingsLink = true, onOpenSettings)
+                    ClaudeUiState.Unavailable -> Message("Usage unavailable", "claude.ai didn't return usage. Pull to retry.")
+                    is ClaudeUiState.Shown -> UsageView(s, onTap = { vm.refresh() })
+                }
+            }
+        }
+    }
+}
 
 @Composable
-fun ClaudeUsagePage() {
-    PageScaffold(showCornerClock = true) {
-        Text("Claude usage", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.align(Alignment.Center))
+private fun Message(
+    title: String,
+    body: String? = null,
+    settingsLink: Boolean = false,
+    onOpenSettings: (() -> Unit)? = null,
+) {
+    Column(
+        Modifier.fillMaxWidth().padding(top = 110.dp, start = 48.dp, end = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(title, style = MaterialTheme.typography.headlineLarge)
+        body?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (settingsLink) {
+            if (onOpenSettings != null) {
+                Button(onClick = onOpenSettings) { Text("Open Settings") }
+            } else {
+                Text("Long-press to open Settings", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun UsageView(s: ClaudeUiState.Shown, onTap: () -> Unit) {
+    val now = s.now
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        Modifier.fillMaxSize().clickable(onClick = onTap).padding(horizontal = 48.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        Text(
+            listOfNotNull("Claude", s.plan).joinToString(" · "),
+            style = MaterialTheme.typography.titleLarge,
+            color = muted,
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(56.dp)) {
+            s.usage.session?.let { w ->
+                WindowColumn("Current session", w, s.stale, now, resetLabel(w.resetsAt, now, weekly = false), Modifier.weight(1f))
+            }
+            s.usage.weekly?.let { w ->
+                WindowColumn("This week", w, s.stale, now, resetLabel(w.resetsAt, now, weekly = true), Modifier.weight(1f))
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Updated ${agoLabel(now - s.fetchedAt)}", style = MaterialTheme.typography.bodyLarge, color = muted)
+            if (s.stale) Tag("STALE", MaterialTheme.colorScheme.error)
+            s.problem?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error) }
+        }
+    }
+}
+
+@Composable
+private fun WindowColumn(label: String, w: UsageWindow, stale: Boolean, now: Long, reset: String?, modifier: Modifier) {
+    // A window whose reset time has passed is outdated too, even if the fetch is recent.
+    val grey = stale || (w.resetsAt?.let { it.toEpochMilli() <= now } == true)
+    val color = if (grey) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onBackground
+    val bar = if (grey) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("${w.percent.roundToInt()}%", style = NumeralStyle.copy(fontSize = 96.sp, lineHeight = 100.sp), color = color)
+        Box(Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surface)) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth((w.percent / 100).toFloat()).background(bar))
+        }
+        reset?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}
+
+@Composable
+private fun Tag(text: String, color: Color) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelMedium,
+        color = color,
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(color.copy(alpha = 0.15f))
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    )
+}
+
+@Composable
+private fun resetLabel(resetsAt: Instant?, now: Long, weekly: Boolean): String? {
+    resetsAt ?: return null
+    val left = resetsAt.toEpochMilli() - now
+    if (left <= 0) return "Reset due, refresh pending"
+    if (!weekly) return "Resets in ${durationLabel(left)}"
+    val pattern = if (DateFormat.is24HourFormat(LocalContext.current)) "EEE HH:mm" else "EEE h:mm a"
+    return "Resets ${DateTimeFormatter.ofPattern(pattern).format(resetsAt.atZone(ZoneId.systemDefault()))}"
+}
+
+/** "2h 14m", "14m", "under 1m". */
+internal fun durationLabel(ms: Long): String {
+    val min = ms / 60_000
+    return when {
+        min < 1 -> "under 1m"
+        min < 60 -> "${min}m"
+        else -> "${min / 60}h ${min % 60}m"
+    }
+}
+
+internal fun agoLabel(ms: Long): String {
+    val min = ms.coerceAtLeast(0) / 60_000
+    return when {
+        min < 1 -> "just now"
+        min < 60 -> "$min min ago"
+        min < 24 * 60 -> "${min / 60} h ago"
+        else -> "${min / (24 * 60)} d ago"
     }
 }

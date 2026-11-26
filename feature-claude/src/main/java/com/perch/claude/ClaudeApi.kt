@@ -1,0 +1,75 @@
+package com.perch.claude
+
+import android.content.Context
+import android.webkit.WebSettings
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import javax.inject.Singleton
+
+internal sealed interface ApiResult {
+    data class Ok(val body: String) : ApiResult
+    data class Err(val error: FetchError, val code: Int) : ApiResult
+}
+
+/** claude.ai web endpoints, authenticated by the sessionKey cookie. No logging interceptor on purpose. */
+@Singleton
+internal class ClaudeApi(
+    private val client: OkHttpClient,
+    private val base: HttpUrl,
+    private val userAgent: () -> String,
+) {
+    @Inject constructor(@ApplicationContext context: Context) : this(
+        OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).build(),
+        "https://claude.ai".toHttpUrl(),
+        { runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault(FALLBACK_UA) },
+    )
+
+    suspend fun organizations(sessionKey: String): ApiResult = get(sessionKey, "api/organizations")
+
+    suspend fun usage(sessionKey: String, orgUuid: String): ApiResult =
+        get(sessionKey, "api/organizations/$orgUuid/usage")
+
+    private suspend fun get(sessionKey: String, path: String): ApiResult = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url(base.newBuilder().addPathSegments(path).build())
+            .header("Cookie", "sessionKey=$sessionKey")
+            .header("User-Agent", userAgent())
+            .header("Accept", "application/json")
+            .build()
+        try {
+            client.newCall(request).execute().use { r ->
+                val body = r.body.string()
+                classify(r.code, r.header("Content-Type"), r.header("cf-mitigated") != null, body)
+            }
+        } catch (e: IOException) {
+            ApiResult.Err(FetchError.TRANSIENT, 0)
+        }
+    }
+
+    private companion object {
+        const val FALLBACK_UA =
+            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36"
+    }
+}
+
+/** Pure mapping of an HTTP response to a result; unit-tested. */
+internal fun classify(code: Int, contentType: String?, cfMitigated: Boolean, body: String): ApiResult {
+    val html = contentType?.contains("html", ignoreCase = true) == true ||
+        body.trimStart().startsWith("<")
+    val error = when {
+        cfMitigated || html -> FetchError.UNAVAILABLE // Cloudflare challenge page, whatever the code
+        code == 401 || code == 403 -> FetchError.AUTH
+        code == 429 || code >= 500 -> FetchError.TRANSIENT
+        code in 200..299 -> return ApiResult.Ok(body)
+        else -> FetchError.UNAVAILABLE
+    }
+    return ApiResult.Err(error, code)
+}
