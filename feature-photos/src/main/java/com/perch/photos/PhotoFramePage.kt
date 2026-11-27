@@ -3,7 +3,6 @@ package com.perch.photos
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
-import android.text.format.DateFormat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
@@ -45,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.perch.core.ui.NumeralStyle
 import com.perch.core.ui.PageScaffold
+import com.perch.core.time.rememberTimeFormatter
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -120,9 +120,8 @@ private fun formatDate(millis: Long): String {
 
 @Composable
 private fun ClockPill(vm: PhotoViewModel, modifier: Modifier) {
-    val context = LocalContext.current
     val now by vm.clock.now.collectAsStateWithLifecycle()
-    val fmt = remember { DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm") }
+    val fmt = rememberTimeFormatter()
     Text(
         now.format(fmt),
         style = NumeralStyle.copy(fontSize = 22.sp),
