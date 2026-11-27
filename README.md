@@ -34,6 +34,39 @@ Then:
 ./gradlew test
 ```
 
-Fonts: Oswald and Inter (SIL Open Font License), bundled in `core/src/main/res/font`.
+Fonts: Oswald and Inter (SIL Open Font License), bundled in `core/src/main/res/font`. Licence texts and
+third-party notices ship in `app/src/main/assets/licenses/`. Perch itself is MIT (see `LICENSE`).
+
+### Release signing
+
+Release builds are never signed with the debug key. Put the upload keystore at
+`~/.android-keys/perch-upload.jks` (or set `PERCH_STORE_FILE`) and add to `~/.gradle/gradle.properties`:
+
+```
+PERCH_STORE_PASSWORD=...
+PERCH_KEY_ALIAS=...
+PERCH_KEY_PASSWORD=...
+```
+
+Without a keystore, `assembleRelease` builds `app-release-unsigned.apk`. With a keystore but a missing
+password, or with `-Pperch.requireSigning=true` (tag builds in CI), a release build fails and names
+what is missing. Switching an installed phone from the debug key to the upload key needs an uninstall,
+which wipes alarms, the Claude key and imported photos.
+
+### Version
+
+`PERCH_VERSION_NAME` (env or Gradle property) sets the version, default `3.0.0-dev`. versionCode is
+`MAJOR*10000 + MINOR*100 + PATCH` unless `PERCH_VERSION_CODE` is set. CI takes it from the `vX.Y.Z` tag.
+
+### Dependencies
+
+Versions are pinned by `gradle.lockfile` in each module and checked against
+`gradle/verification-metadata.xml`. After changing a dependency, run:
+
+```
+./gradlew assembleDebug assembleRelease test lint --write-locks --write-verification-metadata sha256
+```
+
+Lint warnings are errors; the existing ones are frozen in `app/lint-baseline.xml`.
 
 Google Photos: Perch keeps downloaded copies of picked photos on the phone. This is meant for personal use: a published app would need to check it against the Google Photos API caching rules.
