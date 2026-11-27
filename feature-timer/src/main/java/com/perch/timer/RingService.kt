@@ -43,7 +43,14 @@ import kotlin.coroutines.cancellation.CancellationException
 
 private const val TAG = "RingService"
 
-data class Ring(val label: String, val soundUri: String?, val snooze: Boolean = true)
+/** [alarmId] is set for alarms and their snoozes (C4); [isTimer] for a finished timer (C11). */
+data class Ring(
+    val label: String,
+    val soundUri: String?,
+    val snooze: Boolean = true,
+    val alarmId: Int? = null,
+    val isTimer: Boolean = false,
+)
 
 /**
  * Owns the ring: foreground service (type systemExempted), looping sound on the alarm stream,
@@ -65,7 +72,15 @@ class RingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START -> start(Ring(intent.getStringExtra(EXTRA_LABEL) ?: "Alarm", intent.getStringExtra(EXTRA_SOUND), intent.getBooleanExtra(EXTRA_SNOOZE, true)))
+            ACTION_START -> start(
+                Ring(
+                    intent.getStringExtra(EXTRA_LABEL) ?: "Alarm",
+                    intent.getStringExtra(EXTRA_SOUND),
+                    intent.getBooleanExtra(EXTRA_SNOOZE, true),
+                    intent.getIntExtra(EXTRA_ALARM_ID, 0).takeIf { it != 0 },
+                    intent.getBooleanExtra(EXTRA_TIMER, false),
+                ),
+            )
             ACTION_SNOOZE -> {
                 _current.value?.takeIf { it.snooze }?.let(timerDeps().scheduler()::snooze)
                 stop()
@@ -201,6 +216,7 @@ class RingService : Service() {
         fun start(context: Context, ring: Ring) {
             val i = Intent(context, RingService::class.java).setAction(ACTION_START)
                 .putExtra(EXTRA_LABEL, ring.label).putExtra(EXTRA_SOUND, ring.soundUri).putExtra(EXTRA_SNOOZE, ring.snooze)
+                .putExtra(EXTRA_ALARM_ID, ring.alarmId ?: 0).putExtra(EXTRA_TIMER, ring.isTimer)
             try {
                 ContextCompat.startForegroundService(context, i)
             } catch (e: Exception) {

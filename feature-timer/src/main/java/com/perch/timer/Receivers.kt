@@ -19,11 +19,20 @@ class AlarmReceiver : BroadcastReceiver() {
         val id = intent.getIntExtra(EXTRA_ID, 0)
         val scheduler = context.timerDeps().scheduler()
         runAsync {
-            val ring = when (kind) {
-                KIND_ALARM -> scheduler.onAlarmFired(id)?.let { Ring(it.label.ifBlank { "Alarm" }, it.soundUri, it.snooze) }
-                KIND_TIMER -> scheduler.onTimerFired()?.let { Ring(it.label, null) }
-                KIND_SNOOZE -> Ring(intent.getStringExtra(EXTRA_LABEL) ?: "Alarm", intent.getStringExtra(EXTRA_SOUND))
-                else -> null
+            val ring = try {
+                when (kind) {
+                    KIND_ALARM -> scheduler.onAlarmFired(id)?.toRing()
+                    KIND_TIMER -> scheduler.onTimerFired()?.let { Ring(it.label, null, snooze = false, isTimer = true) }
+                    KIND_SNOOZE -> when (val alarmId = intent.getIntExtra(EXTRA_ALARM_ID, 0)) {
+                        0 -> Ring(intent.getStringExtra(EXTRA_LABEL) ?: "Alarm", intent.getStringExtra(EXTRA_SOUND)) // pre-C4 snooze
+                        else -> scheduler.onSnoozeFired(alarmId)?.toRing()
+                    }
+                    else -> null
+                }
+            } catch (e: Exception) {
+                // Fail loud: if the database can't say whether this fire is stale, ring anyway.
+                PerchLog.e(TAG, "couldn't resolve $kind fire, ringing anyway", e)
+                Ring(if (kind == KIND_TIMER) "Timer" else "Alarm", null, snooze = false, isTimer = kind == KIND_TIMER)
             }
             if (ring != null) {
                 RingService.start(context, ring)
@@ -40,9 +49,16 @@ class SystemEventsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         PerchLog.i(TAG, "${intent.action}: rescheduling")
         val scheduler = context.timerDeps().scheduler()
-        runAsync { scheduler.rescheduleAll() }
+        runAsync { scheduler.rescheduleAll(afterBoot = intent.action in BOOT_ACTIONS) }
     }
 }
+
+private val BOOT_ACTIONS = setOf(
+    Intent.ACTION_LOCKED_BOOT_COMPLETED,
+    Intent.ACTION_BOOT_COMPLETED,
+    "android.intent.action.QUICKBOOT_POWERON",
+    "com.htc.intent.action.QUICKBOOT_POWERON",
+)
 
 private fun BroadcastReceiver.runAsync(block: suspend () -> Unit) {
     val pending = goAsync()

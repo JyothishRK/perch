@@ -26,6 +26,10 @@ data class AlarmEntity(
     val soundUri: String? = null,
     /** false = no Snooze button or notification action while this alarm rings. */
     val snooze: Boolean = true,
+    /** C3: epoch ms this alarm is set for (null = not scheduled); tells a missed alarm from a future one. */
+    val nextAt: Long? = null,
+    /** C4: epoch ms of a pending snooze, or null. Survives reboot; cleared on edit, delete or cancel. */
+    val snoozeUntil: Long? = null,
 ) {
     fun next(now: ZonedDateTime): ZonedDateTime = nextOccurrence(LocalTime.of(hour, minute), daysOf(days), now)
 }
@@ -38,6 +42,8 @@ data class TimerEntity(
     val totalMs: Long,
     val endAt: Long?,
     val pausedRemainingMs: Long?,
+    /** C13: SystemClock.elapsedRealtime() at the end while running, so a wall-clock change keeps the duration. */
+    val endElapsed: Long? = null,
 ) {
     fun remainingAt(nowMs: Long): Long = endAt?.let { remainingMs(it, nowMs) } ?: pausedRemainingMs ?: totalMs
 }
@@ -59,6 +65,15 @@ interface TimerDao {
     @Delete
     suspend fun deleteAlarm(alarm: AlarmEntity)
 
+    @Query("UPDATE alarms SET nextAt = :at WHERE id = :id")
+    suspend fun setNextAt(id: Int, at: Long?)
+
+    @Query("UPDATE alarms SET enabled = 0, nextAt = NULL WHERE id = :id")
+    suspend fun disableAlarm(id: Int)
+
+    @Query("UPDATE alarms SET snoozeUntil = :at WHERE id = :id")
+    suspend fun setSnoozeUntil(id: Int, at: Long?)
+
     @Query("SELECT * FROM timer WHERE id = 0")
     fun observeTimer(): Flow<TimerEntity?>
 
@@ -72,7 +87,7 @@ interface TimerDao {
     suspend fun clearTimer()
 }
 
-@Database(entities = [AlarmEntity::class, TimerEntity::class], version = 2, exportSchema = true)
+@Database(entities = [AlarmEntity::class, TimerEntity::class], version = 3, exportSchema = true)
 abstract class TimerDatabase : RoomDatabase() {
     abstract fun dao(): TimerDao
 }

@@ -36,6 +36,15 @@ internal val MIGRATION_1_2 = object : Migration(1, 2) {
     }
 }
 
+/** C3, C4, C13: nullable columns, so existing rows read as "not scheduled / no snooze / no elapsed end". */
+internal val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE alarms ADD COLUMN nextAt INTEGER")
+        db.execSQL("ALTER TABLE alarms ADD COLUMN snoozeUntil INTEGER")
+        db.execSQL("ALTER TABLE timer ADD COLUMN endElapsed INTEGER")
+    }
+}
+
 @Module
 @InstallIn(SingletonComponent::class)
 object TimerDbModule {
@@ -44,7 +53,7 @@ object TimerDbModule {
         // Device-protected storage so alarms can be re-armed and fire before first unlock (direct boot).
         val de = context.createDeviceProtectedStorageContext()
         de.moveDatabaseFrom(context, "timer.db") // no-op once moved; carries over DBs from builds before direct boot
-        return Room.databaseBuilder(de, TimerDatabase::class.java, "timer.db").addMigrations(MIGRATION_1_2).build()
+        return Room.databaseBuilder(de, TimerDatabase::class.java, "timer.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
     }
 
     @Provides

@@ -21,6 +21,7 @@ class TimerViewModel @Inject constructor(dao: TimerDao, private val scheduler: A
     fun resetTimer() = io { scheduler.resetTimer() }
     fun saveAlarm(alarm: AlarmEntity) = io { scheduler.saveAlarm(alarm) }
     fun deleteAlarm(alarm: AlarmEntity) = io { scheduler.deleteAlarm(alarm) }
+    fun cancelSnooze(alarmId: Int) = io { scheduler.cancelSnooze(alarmId) }
 
     private fun io(block: suspend () -> Unit) {
         viewModelScope.launch { block() }

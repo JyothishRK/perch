@@ -48,3 +48,22 @@ fun to12h(h24: Int): Pair<Int, Boolean> = (if (h24 % 12 == 0) 12 else h24 % 12) 
 
 /** Inverse of [to12h]: 12h display hour (1..12) plus AM/PM to 24h hour (0..23). */
 fun to24h(h12: Int, pm: Boolean): Int = h12 % 12 + if (pm) 12 else 0
+
+/** How late an alarm or snooze is found when re-arming after boot, a clock change or an app update (C3). */
+enum class Lateness { ON_TIME, RING_NOW, MISSED }
+
+/** Up to this late, ring at once (e.g. the phone rebooted over the alarm time); later counts as missed. */
+const val MISSED_GRACE_MS = 10 * 60_000L
+
+fun lateness(atMs: Long?, nowMs: Long, graceMs: Long = MISSED_GRACE_MS): Lateness = when {
+    atMs == null || atMs > nowMs -> Lateness.ON_TIME
+    nowMs - atMs <= graceMs -> Lateness.RING_NOW
+    else -> Lateness.MISSED
+}
+
+/**
+ * C13: where a running timer should end after re-arming. Within one boot the elapsed-time end is the
+ * truth (a wall-clock change must not stretch or cut the timer); after a reboot only the wall clock is left.
+ */
+fun timerEndAfterReschedule(endAtMs: Long, endElapsed: Long?, nowMs: Long, elapsedNow: Long, afterBoot: Boolean): Long =
+    if (afterBoot || endElapsed == null) endAtMs else nowMs + (endElapsed - elapsedNow).coerceAtLeast(0)

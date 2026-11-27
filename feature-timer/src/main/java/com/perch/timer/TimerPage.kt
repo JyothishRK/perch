@@ -81,6 +81,7 @@ import com.perch.core.ui.NumeralStyle
 import com.perch.core.ui.PageScaffold
 import com.perch.core.ui.TextFontFamily
 import com.perch.core.ui.perchSwitchColors
+import com.perch.core.time.rememberTimeFormatter
 import kotlinx.coroutines.delay
 import java.text.DateFormatSymbols
 
@@ -132,10 +133,17 @@ fun TimerPage(vm: TimerViewModel = hiltViewModel()) {
             val notice = Modifier.padding(end = 110.dp, bottom = 8.dp) // keep clear of the corner clock
             val ring = ringing
             val firstMissing = missing.firstOrNull()
+            val snoozed = alarms.filter { it.snoozeUntil != null }.minByOrNull { it.snoozeUntil!! } // C4
+            val timeFmt = rememberTimeFormatter(amPm = true)
             if (ring != null) {
                 Notice("Ringing: ${ring.label}", notice) {
                     if (ring.snooze) TextButton(onClick = { RingService.snooze(context) }) { Text("Snooze") }
                     TextButton(onClick = { RingService.stop(context) }) { Text("Stop") }
+                }
+            } else if (snoozed != null) {
+                val until = java.time.Instant.ofEpochMilli(snoozed.snoozeUntil!!).atZone(java.time.ZoneId.systemDefault())
+                Notice("Snoozed: ${snoozed.label.ifBlank { "Alarm" }} until ${timeFmt.format(until)}", notice) {
+                    TextButton(onClick = { vm.cancelSnooze(snoozed.id) }) { Text("Cancel snooze") }
                 }
             } else if (firstMissing != null) {
                 Notice(firstMissing.message, notice) {
