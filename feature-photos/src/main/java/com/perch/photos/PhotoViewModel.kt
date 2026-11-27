@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,11 +46,20 @@ sealed interface PhotoUiState {
 internal val readImagesPermission =
     if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
 
-/** Persists read access to a picked folder and stores it. */
-internal suspend fun SettingsRepository.saveFolder(context: Context, uri: Uri) {
-    runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-    setPhotoFolderUri(uri.toString())
+/** Persists read access to a picked folder (null: back to Pictures/Perch), stores it, and lets go of older folders. */
+internal suspend fun SettingsRepository.saveFolder(context: Context, uri: Uri?) {
+    val resolver = context.contentResolver
+    if (uri != null) runCatching { resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+    setPhotoFolderUri(uri?.toString())
+    // The photo folder is this app's only persisted grant, and Android caps how many an app may hold.
+    val held = runCatching { resolver.persistedUriPermissions.map { it.uri } }.getOrDefault(emptyList())
+    grantsToRelease(held, uri).forEach { stale ->
+        runCatching { resolver.releasePersistableUriPermission(stale, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+    }
 }
+
+/** Every persisted folder grant except the one in use. */
+internal fun <T> grantsToRelease(held: List<T>, current: T?): List<T> = held.filter { it != current }
 
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 @HiltViewModel
@@ -61,10 +71,13 @@ class PhotoViewModel @Inject constructor(
     val google: GooglePhotosRepository,
     private val privacy: PhotoPrivacy,
 ) : ViewModel() {
-    val hidden: StateFlow<Boolean> = privacy.hidden
+    /** null until the saved setting is read: show nothing yet. */
+    val hidden: StateFlow<Boolean?> = privacy.hidden
     private val _state = MutableStateFlow<PhotoUiState>(PhotoUiState.Loading)
     val state: StateFlow<PhotoUiState> = _state.asStateFlow()
 
+    /** This page is the one on screen (neighbours stay composed): only then may the spinner animate. */
+    val onScreen: Flow<Boolean> = visibility.isVisible(Page.PHOTOS)
     private val resumed = MutableStateFlow(false)
     private val reload = MutableStateFlow(0)
     private val tick = MutableStateFlow(0)
@@ -74,7 +87,7 @@ class PhotoViewModel @Inject constructor(
 
     // Rotation runs only while this page is the one on screen (neighbours stay composed), the app is resumed,
     // and photos aren't hidden.
-    private val active = combine(visibility.isVisible(Page.PHOTOS), resumed, privacy.hidden) { v, r, h -> v && r && !h }
+    private val active = combine(visibility.isVisible(Page.PHOTOS), resumed, privacy.hidden) { v, r, h -> v && r && h == false }
         .distinctUntilChanged()
 
     init {

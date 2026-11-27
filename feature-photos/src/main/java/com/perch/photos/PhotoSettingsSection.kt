@@ -56,7 +56,7 @@ class PhotoSettingsViewModel @Inject constructor(
     val privacy: PhotoPrivacy,
 ) : ViewModel() {
     fun pick(uri: Uri) { viewModelScope.launch { settings.saveFolder(app, uri) } }
-    fun useDefaultFolder() { viewModelScope.launch { settings.setPhotoFolderUri(null) } }
+    fun useDefaultFolder() { viewModelScope.launch { settings.saveFolder(app, null) } }
     fun setSource(s: PhotoSource) { viewModelScope.launch { settings.setPhotoSource(s) } }
     fun setInterval(sec: Int) { viewModelScope.launch { settings.setPhotoIntervalSec(sec) } }
     fun setShuffle(on: Boolean) { viewModelScope.launch { settings.setPhotoShuffle(on) } }
@@ -105,7 +105,7 @@ fun PhotoSettingsSection(vm: PhotoSettingsViewModel = hiltViewModel()) {
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Hide photos (shows a plain tile)")
-            Switch(hidden, vm.privacy::setHidden)
+            Switch(hidden == true, vm.privacy::setHidden, enabled = hidden != null)
         }
     }
 }
@@ -147,7 +147,7 @@ private fun GoogleSection(google: GooglePhotosRepository, addFromGoogle: () -> U
         Text(it, color = if (status.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Text(
-        "Pick up to 2,000 photos at a time. They're saved on this phone, so they keep showing offline.",
+        "Pick up to 2,000 photos at a time. They keep showing offline. $GOOGLE_PHOTOS_DISCLOSURE",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -159,6 +159,11 @@ private fun GoogleSection(google: GooglePhotosRepository, addFromGoogle: () -> U
         dismissButton = { TextButton({ confirmRemove = false }) { Text("Cancel") } },
     )
 }
+
+/** Limited Use disclosure (Photos API policy), shown next to every button that opens the Google Photos picker. */
+internal const val GOOGLE_PHOTOS_DISCLOSURE =
+    "Perch downloads copies of the photos you pick to this phone only, and never uploads or shares them. " +
+        "Perch's use of Google data follows the Google API Services User Data Policy, including the Limited Use requirements."
 
 /** Authorizes (showing Google's account chooser/consent when needed), then starts the picker import. */
 @Composable
