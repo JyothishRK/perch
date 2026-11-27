@@ -1,7 +1,8 @@
 package com.perch.app
 
 import java.time.LocalTime
-import kotlin.random.Random
+import kotlin.math.PI
+import kotlin.math.sin
 
 /** True when [now] is inside [start, end); handles windows crossing midnight. start == end means never. */
 fun isNight(now: LocalTime, start: LocalTime, end: LocalTime): Boolean = when {
@@ -10,9 +11,16 @@ fun isNight(now: LocalTime, start: LocalTime, end: LocalTime): Boolean = when {
     else -> now >= start || now < end
 }
 
-const val BURN_IN_MAX_PX = 4
+const val BURN_IN_MAX_DP = 12f
+private const val PERIOD_X_MIN = 37L
+private const val PERIOD_Y_MIN = 53L
 
-/** One step of the burn-in random walk: each axis moves by -1..1 px, clamped to +-[BURN_IN_MAX_PX]. */
-fun burnInStep(x: Int, y: Int, random: Random): Pair<Int, Int> =
-    (x + random.nextInt(-1, 2)).coerceIn(-BURN_IN_MAX_PX, BURN_IN_MAX_PX) to
-        (y + random.nextInt(-1, 2)).coerceIn(-BURN_IN_MAX_PX, BURN_IN_MAX_PX)
+/**
+ * Burn-in shift in dp for a given minute (epoch minutes). A Lissajous path with coprime periods
+ * (37 and 53 min), so it sweeps the whole +-[BURN_IN_MAX_DP] box, moves at most ~2 dp a minute
+ * and, unlike a clamped random walk, never sticks at an edge.
+ */
+fun burnInOffset(minute: Long): Pair<Float, Float> {
+    fun axis(period: Long) = (BURN_IN_MAX_DP * sin(2 * PI * Math.floorMod(minute, period) / period)).toFloat()
+    return axis(PERIOD_X_MIN) to axis(PERIOD_Y_MIN)
+}
