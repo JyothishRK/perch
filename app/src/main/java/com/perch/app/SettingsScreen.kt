@@ -48,6 +48,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -81,6 +82,7 @@ import com.perch.timer.isOemStepConfirmed
 import com.perch.timer.missingPermissions
 import com.perch.timer.setOemStepConfirmed
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalTime
 import kotlin.math.roundToInt
@@ -251,14 +253,63 @@ private fun TimeDialog(
     )
 }
 
+/** D6: the owner has not chosen a privacy policy URL yet. The "Privacy policy" row appears once this is set. */
+private const val PRIVACY_POLICY_URL = ""
+
 @Composable
 private fun AboutSection() {
     val context = LocalContext.current
-    val version = remember {
-        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
+    val version by produceState("…") {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val info = context.packageManager.getPackageInfo(context.packageName, 0)
+                "${info.versionName} (${info.longVersionCode})"
+            }.getOrNull() ?: "?"
+        }
     }
-    SettingsSection("About") { SettingRow("Version", version, onClick = null) }
+    var showLicences by rememberSaveable { mutableStateOf(false) }
+
+    SettingsSection("About & privacy") {
+        SettingRow("Version", version, onClick = null)
+        SettingRow("Open-source licences", "View", onClick = { showLicences = true })
+        if (PRIVACY_POLICY_URL.isNotBlank()) SettingRow("Privacy policy", "Open") {
+            startFirst(context, Intent(Intent.ACTION_VIEW, PRIVACY_POLICY_URL.toUri()))
+        }
+        Text(
+            "Perch is not affiliated with Apple or Anthropic.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    if (showLicences) LicencesDialog(onDismiss = { showLicences = false })
 }
+
+@Composable
+private fun LicencesDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val text by produceState("…") {
+        value = withContext(Dispatchers.IO) {
+            LICENCE_FILES.joinToString("\n\n") { name ->
+                runCatching { context.assets.open("licenses/$name").bufferedReader().use { it.readText() } }
+                    .getOrElse { "($name is missing)" }
+            }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Open-source licences") },
+        text = {
+            Text(
+                text,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+            )
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
+}
+
+private val LICENCE_FILES = listOf("THIRD_PARTY_NOTICES.txt", "OFL.txt")
 
 /**
  * C1: everything that can stop an alarm, each with a live status and a button to the right screen.
@@ -270,13 +321,23 @@ private fun ReliabilitySection() {
     val maker = Build.MANUFACTURER
     val screens = remember(maker) { reliabilityScreens(maker) }
     val oem = remember(maker) { isAggressiveOem(maker) }
-    var missing by remember { mutableStateOf(missingPermissions(context)) }
-    var oemConfirmed by remember { mutableStateOf(isOemStepConfirmed(context)) }
-    LifecycleResumeEffect(Unit) {
-        missing = missingPermissions(context)
-        oemConfirmed = isOemStepConfirmed(context)
-        onPauseOrDispose {}
+    // M7: the checks are binder calls and a SharedPreferences load, so they run on IO, never in composition.
+    var checks by remember { mutableStateOf<Pair<List<Missing>, Boolean>?>(null) }
+    val scope = rememberCoroutineScope()
+    val reload = {
+        scope.launch { checks = withContext(Dispatchers.IO) { missingPermissions(context) to isOemStepConfirmed(context) } }
     }
+    LifecycleResumeEffect(Unit) {
+        val job = reload()
+        onPauseOrDispose { job.cancel() }
+    }
+    val setOemConfirmed = { confirmed: Boolean ->
+        scope.launch {
+            withContext(Dispatchers.IO) { setOemStepConfirmed(context, confirmed) }
+            reload()
+        }
+    }
+    val (missing, oemConfirmed) = checks ?: return // first resume reloads within a frame or two
     val allSet = missing.isEmpty() && (!oem || oemConfirmed)
 
     SettingsSection("Keep alarms reliable") {
@@ -288,7 +349,7 @@ private fun ReliabilitySection() {
             val ok = m !in missing
             StatusRow(m.label, ok, if (ok) "On" else m.action) {
                 m.fix(context)
-                missing = missingPermissions(context) // Turn up changes the volume in place, with no resume
+                reload() // Turn up changes the volume in place, with no resume
             }
         }
         if (oem) {
@@ -319,9 +380,9 @@ private fun ReliabilitySection() {
                 }
                 OutlinedButton(onClick = { startFirst(context, appDetailsIntent(context)) }) { Text("Open App info") }
                 if (oemConfirmed) {
-                    TextButton(onClick = { setOemStepConfirmed(context, false); oemConfirmed = false }) { Text("Not done yet") }
+                    TextButton(onClick = { setOemConfirmed(false) }) { Text("Not done yet") }
                 } else {
-                    Button(onClick = { setOemStepConfirmed(context, true); oemConfirmed = true }) { Text("I've turned these on") }
+                    Button(onClick = { setOemConfirmed(true) }) { Text("I've turned these on") }
                 }
             }
             TextButton(onClick = {

@@ -10,6 +10,10 @@ import java.util.concurrent.Executors
  * Local diagnostic log: in-memory ring buffer mirrored to a small file, shown in the settings
  * log viewer. Every message passes through [sanitize]; still, never pass secrets on purpose.
  * Call [init] once from Application.onCreate; before that, entries are kept in memory only.
+ *
+ * The file lives in device-protected storage so alarm receivers that run before the first unlock
+ * can log too. That is safe because only sanitized lines (no secrets, no URI paths) ever reach it.
+ * Logcat is readable by anyone with adb, so it is mirrored there only in debuggable builds.
  */
 object PerchLog {
     private const val MAX_ENTRIES = 500
@@ -18,9 +22,12 @@ object PerchLog {
     private val buffer = ArrayDeque<String>()
     private val io = Executors.newSingleThreadExecutor()
     private var file: File? = null
+    @Volatile private var logcat = false
     private val stamp = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss.SSS")
 
-    fun init(filesDir: File) {
+    /** [logcat]: also mirror to logcat; pass true only for debuggable builds. */
+    fun init(filesDir: File, logcat: Boolean) {
+        this.logcat = logcat
         val f = File(filesDir, "perch.log")
         io.execute {
             val old = if (f.exists()) f.readLines().takeLast(MAX_ENTRIES) else emptyList()
@@ -49,7 +56,7 @@ object PerchLog {
     private fun log(priority: Int, level: String, tag: String, msg: String, t: Throwable?) {
         // Throwable messages can carry URLs/headers too, so only the class name + sanitized message is kept.
         val text = sanitize(if (t == null) msg else "$msg (${t.javaClass.simpleName}: ${t.message})")
-        runCatching { Log.println(priority, "Perch/$tag", text) } // no-op stub in JVM unit tests
+        if (logcat) runCatching { Log.println(priority, "Perch/$tag", text) } // no-op stub in JVM unit tests
         val line = "${LocalDateTime.now().format(stamp)} $level $tag: $text"
         val target = synchronized(buffer) {
             buffer.addLast(line)
@@ -68,10 +75,13 @@ object PerchLog {
         """(?i)\b(session[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|authorization|api[_-]?key|secret|password)("?\s*[:=]\s*)("[^"]*"|[^\s,;&]+)""",
     )
     private val anthropicKey = Regex("""sk-ant-[A-Za-z0-9_\-]+""")
+    // Keep scheme and host for debugging; paths and queries can name files, photos or accounts.
+    private val uri = Regex("""(?i)\b([a-z][a-z0-9+.\-]*://[^/\s?#]*)[/?#]\S*""")
     private val longRun = Regex("""[A-Za-z0-9_\-+/=]{32,}""")
 
-    /** Redacts cookie/header/token values and any long token-like run of characters. */
+    /** Redacts cookie/header/token values, URI paths and any long token-like run of characters. */
     fun sanitize(msg: String): String = msg
+        .replace(uri) { "${it.groupValues[1]}/[redacted]" }
         .replace(cookieHeader) { "${it.groupValues[1]} [redacted]" }
         .replace(bearer) { "${it.groupValues[1]} [redacted]" }
         .replace(keyValue) { "${it.groupValues[1]}${it.groupValues[2]}[redacted]" }
