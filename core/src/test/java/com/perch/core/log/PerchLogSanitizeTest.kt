@@ -27,4 +27,9 @@ class PerchLogSanitizeTest {
 
     @Test fun keepsOrdinaryText() =
         assertEquals("usage fetch ok in 230 ms, status 200", clean("usage fetch ok in 230 ms, status 200"))
+
+    @Test fun redactsUriPathKeepsHost() {
+        assertEquals("sound content://media/[redacted] unplayable", clean("sound content://media/external/audio/media/42 unplayable"))
+        assertEquals("GET https://photospicker.googleapis.com/[redacted] failed", clean("GET https://photospicker.googleapis.com/v1/sessions?x=1 failed"))
+    }
 }
