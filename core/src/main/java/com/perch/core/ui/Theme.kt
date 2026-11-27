@@ -33,8 +33,9 @@ object PerchColors {
     val NightRed = Color(0xFFD9443A)
     val NightBackground = Color(0xFF000000)
     val NightSurface = Color(0xFF140605)
-    val NightOnBackground = Color(0xFFA8352C)
-    val NightMuted = Color(0xFF7A2620)
+    // Against black: about 5.9:1 and 4.6:1, so text stays readable at the dimmed night brightness.
+    val NightOnBackground = Color(0xFFE8584C)
+    val NightMuted = Color(0xFFCC4A40)
     val NightRaised = Color(0xFF1E0A08)
     val NightHairline = Color(0xFF3A1512)
     val NightContainer = Color(0xFF3A1512)
