@@ -92,9 +92,8 @@ class RingService : Service() {
                     intent.getBooleanExtra(EXTRA_TIMER, false),
                 ),
             )
-            ACTION_SNOOZE -> {
-                _current.value?.rings?.filter { it.snooze && !it.isTimer }?.forEach(timerDeps().scheduler()::snooze)
-                stop()
+            ACTION_SNOOZE -> finishAfter { ring ->
+                ring.rings.filter { it.snooze && !it.isTimer }.forEach { timerDeps().scheduler().snooze(it) }
             }
             ACTION_REPOST -> repost()
             ACTION_PLUS_MINUTE -> {
@@ -204,6 +203,23 @@ class RingService : Service() {
         }
         runCatching { NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, notification(this, ring, CHANNEL_RING, fullScreen = false)) }
             .onFailure { PerchLog.e(TAG, "re-posting the ring notification failed", it) }
+    }
+
+    /**
+     * Silences at once, but keeps the service (and so the process) up until [work] has written its state (M8),
+     * then stops, unless a new ring started meanwhile.
+     */
+    private fun finishAfter(work: suspend (Ring) -> Unit) {
+        val ring = _current.value ?: return stop()
+        releasePlayback()
+        scope.launch {
+            try {
+                work(ring)
+            } catch (e: Exception) {
+                PerchLog.e(TAG, "finishing the ring failed", e)
+            }
+            if (_current.value === ring) stop()
+        }
     }
 
     private fun releasePlayback() {

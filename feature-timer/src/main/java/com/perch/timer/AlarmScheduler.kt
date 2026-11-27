@@ -17,10 +17,12 @@ import com.perch.core.time.formatTime
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -28,6 +30,16 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val TAG = "AlarmScheduler"
+
+/**
+ * M8: runs [record] and then [arm], even if [record] fails or the caller is cancelled meanwhile, since an
+ * unarmed snooze would never ring. Returns the [record] failure, or null.
+ */
+internal suspend fun recordThenArm(record: suspend () -> Unit, arm: () -> Unit): Throwable? = withContext(NonCancellable) {
+    val failure = runCatching { record() }.exceptionOrNull()
+    arm()
+    failure
+}
 internal const val ACTION_FIRE = "com.perch.timer.FIRE"
 internal const val EXTRA_KIND = "kind"
 internal const val EXTRA_ID = "id"
@@ -170,16 +182,19 @@ class AlarmScheduler @Inject constructor(
         return t
     }
 
-    /** Arms the snooze first (AlarmManager is synchronous), then records it so it shows and survives reboot. */
-    fun snooze(ring: Ring) {
+    /**
+     * M8: records the snooze (so it shows and survives a reboot), then arms it. The ring service stays up
+     * until this returns, so the write isn't lost with the process; a failed write still arms the snooze.
+     */
+    suspend fun snooze(ring: Ring) {
         val at = now() + SNOOZE_MS
         val id = ring.alarmId
         if (id == null) {
             set(at, firePi(KIND_SNOOZE, LEGACY_SNOOZE_RC) { putExtra(EXTRA_LABEL, ring.label).putExtra(EXTRA_SOUND, ring.soundUri) })
             return
         }
-        set(at, snoozePi(id))
-        appScope.launch { dao.setSnoozeUntil(id, at) }
+        recordThenArm({ dao.setSnoozeUntil(id, at) }, { set(at, snoozePi(id)) })
+            ?.let { PerchLog.e(TAG, "couldn't record the snooze of alarm $id; armed anyway", it) }
     }
 
     /** C11: "+1 min" on a finished timer. Leaves a timer the user started meanwhile alone. */
