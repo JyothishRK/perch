@@ -12,7 +12,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
-import android.text.format.DateFormat
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -88,6 +88,8 @@ import com.perch.core.ui.NumeralStyle
 import com.perch.core.ui.PageScaffold
 import com.perch.core.ui.TextFontFamily
 import com.perch.core.ui.perchSwitchColors
+import com.perch.core.time.formatTime
+import com.perch.core.time.rememberIs24Hour
 import com.perch.core.time.rememberTimeFormatter
 import kotlinx.coroutines.delay
 import java.text.DateFormatSymbols
@@ -104,6 +106,13 @@ fun TimerPage(onOpenSettings: (() -> Unit)? = null, vm: TimerViewModel = hiltVie
     val timer by vm.timer.collectAsStateWithLifecycle()
     val ringing by RingService.current.collectAsStateWithLifecycle()
     val visible by vm.visible.collectAsStateWithLifecycle()
+    val defaultSound by vm.defaultSound.collectAsStateWithLifecycle()
+    val lastDeleted by vm.lastDeleted.collectAsStateWithLifecycle()
+    /** C18: "Alarm in 7 h 23 min" after saving or switching an alarm on. */
+    fun confirm(a: AlarmEntity) {
+        val now = java.time.ZonedDateTime.now()
+        Toast.makeText(context, untilText(now, a.next(now)), Toast.LENGTH_SHORT).show()
+    }
     val started = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.STARTED)
 
     // Permissions: re-checked on every resume (the user may come back from Settings).
@@ -149,11 +158,17 @@ fun TimerPage(onOpenSettings: (() -> Unit)? = null, vm: TimerViewModel = hiltVie
             val hint = reliabilityHint
             val snoozed = alarms.filter { it.snoozeUntil != null }.minByOrNull { it.snoozeUntil!! } // C4
             val timeFmt = rememberTimeFormatter(amPm = true)
+            val is24h = rememberIs24Hour()
             if (ring != null) {
                 Notice("Ringing: ${ring.displayLabel}", notice) {
                     if (ring.canSnooze) TextButton(onClick = { RingService.snooze(context) }) { Text("Snooze") }
                     if (ring.hasTimer) TextButton(onClick = { RingService.plusMinute(context) }) { Text("+1 min") }
                     TextButton(onClick = { RingService.stop(context) }) { Text("Stop") }
+                }
+            } else if (lastDeleted != null) {
+                val d = lastDeleted!!
+                Notice("Deleted alarm ${d.label.ifBlank { formatTime(java.time.LocalTime.of(d.hour, d.minute), is24h, amPm = true) }}", notice) {
+                    TextButton(onClick = vm::undoDelete) { Text("Undo") }
                 }
             } else if (snoozed != null) {
                 val until = java.time.Instant.ofEpochMilli(snoozed.snoozeUntil!!).atZone(java.time.ZoneId.systemDefault())
@@ -203,6 +218,7 @@ fun TimerPage(onOpenSettings: (() -> Unit)? = null, vm: TimerViewModel = hiltVie
                     onToggle = { a, on ->
                         if (on) askPermissions()
                         vm.saveAlarm(a.copy(enabled = on))
+                        if (on) confirm(a)
                     },
                     onDelete = vm::deleteAlarm,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -214,9 +230,11 @@ fun TimerPage(onOpenSettings: (() -> Unit)? = null, vm: TimerViewModel = hiltVie
     if (addingAlarm || editing != null) {
         AlarmEditor(
             initial = editing,
+            defaultSound = defaultSound,
             onSave = {
                 askPermissions()
                 vm.saveAlarm(it)
+                confirm(it)
                 addingAlarm = false
                 editing = null
             },
@@ -424,7 +442,7 @@ private fun AlarmsPane(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AlarmRow(a: AlarmEntity, onEdit: () -> Unit, onToggle: (Boolean) -> Unit, onDelete: () -> Unit) {
-    val is24h = DateFormat.is24HourFormat(LocalContext.current)
+    val is24h = rememberIs24Hour()
     val locale = LocalConfiguration.current.locales[0]
     val amPm = remember(locale) { DateFormatSymbols.getInstance(locale).amPmStrings }
     var menu by remember { mutableStateOf(false) }
@@ -458,7 +476,14 @@ private fun AlarmRow(a: AlarmEntity, onEdit: () -> Unit, onToggle: (Boolean) -> 
                     maxLines = 1,
                 )
             }
-            Switch(checked = a.enabled, onCheckedChange = onToggle, colors = perchSwitchColors())
+            // C16: name the switch, not just its state.
+            val name = listOf("Alarm ${time.text}", a.label).filter { it.isNotBlank() }.joinToString(", ")
+            Switch(
+                checked = a.enabled,
+                onCheckedChange = onToggle,
+                colors = perchSwitchColors(),
+                modifier = Modifier.semantics { contentDescription = name },
+            )
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(
@@ -569,5 +594,16 @@ internal fun formatDuration(ms: Long): String {
 private fun Context.openSettings(intent: Intent) {
     runCatching { startActivity(intent) }.onFailure {
         runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))) }
+    }
+}
+
+/** C18: "Alarm in 7 h 23 min", "Alarm in 5 min", rounded up to the minute. */
+internal fun untilText(from: java.time.ZonedDateTime, to: java.time.ZonedDateTime): String {
+    val min = (java.time.Duration.between(from, to).seconds + 59) / 60
+    return when {
+        min < 1 -> "Alarm in less than 1 min"
+        min < 60 -> "Alarm in $min min"
+        min % 60 == 0L -> "Alarm in ${min / 60} h"
+        else -> "Alarm in ${min / 60} h ${min % 60} min"
     }
 }

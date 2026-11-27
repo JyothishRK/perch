@@ -34,3 +34,12 @@ class TickTest {
         assertEquals(500, nextSecondDelay(1_500))
     }
 }
+
+class UntilTextTest {
+    private val now = java.time.ZonedDateTime.of(2026, 11, 27, 23, 37, 0, 0, java.time.ZoneId.of("UTC"))
+
+    @Test fun hoursAndMinutes() = assertEquals("Alarm in 7 h 23 min", untilText(now, now.plusHours(7).plusMinutes(23)))
+    @Test fun roundsUp() = assertEquals("Alarm in 5 min", untilText(now, now.plusMinutes(4).plusSeconds(1)))
+    @Test fun wholeHours() = assertEquals("Alarm in 24 h", untilText(now, now.plusDays(1)))
+    @Test fun underAMinute() = assertEquals("Alarm in less than 1 min", untilText(now, now))
+}

@@ -1,7 +1,6 @@
 package com.perch.timer
 
 import android.os.Bundle
-import android.text.format.DateFormat
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
@@ -27,10 +26,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.perch.core.time.rememberTimeFormatter
 import com.perch.core.ui.PerchTheme
 import kotlinx.coroutines.delay
 import java.time.LocalTime
-import java.time.format.DateTimeFormatter
 
 /** Full-screen ring UI over the lock screen. Finishes when the ring ends, returning to wherever the user was. */
 class RingingActivity : ComponentActivity() {
@@ -40,12 +39,12 @@ class RingingActivity : ComponentActivity() {
         enableEdgeToEdge()
         // C6: Back must not leave the alarm ringing behind with no Stop on screen; use Stop or Snooze.
         onBackPressedDispatcher.addCallback(this) { }
-        val fmt = DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(this)) "HH:mm" else "h:mm")
         setContent {
             PerchTheme {
                 val ring by RingService.current.collectAsStateWithLifecycle()
                 LaunchedEffect(ring) { if (ring == null) finish() }
-                val time by produceState(LocalTime.now().format(fmt)) {
+                val fmt = rememberTimeFormatter()
+                val time by produceState(LocalTime.now().format(fmt), fmt) {
                     while (true) {
                         value = LocalTime.now().format(fmt)
                         delay(1000)
