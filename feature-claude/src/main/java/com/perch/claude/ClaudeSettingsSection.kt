@@ -110,6 +110,7 @@ fun ClaudeSettingsSection() {
             OutlinedButton(onClick = { showLogin = true }) { Text("Sign in with email") }
             if (connected) TextButton(onClick = { vm.disconnect() }) { Text("Disconnect") }
         }
+        NotAffiliated()
     }
 
     if (showLogin) {
