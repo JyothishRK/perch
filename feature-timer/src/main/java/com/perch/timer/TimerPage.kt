@@ -8,7 +8,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.media.AudioManager
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import android.text.format.DateFormat
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -84,12 +86,14 @@ import com.perch.core.ui.perchSwitchColors
 import com.perch.core.time.rememberTimeFormatter
 import kotlinx.coroutines.delay
 import java.text.DateFormatSymbols
+import kotlin.math.roundToInt
 
 private const val DEFAULT_LABEL = "Focus"
 private const val DEFAULT_MINUTES = 25
 
+/** [onOpenSettings] opens Perch's Settings (the reliability banner points there); null opens the system battery screen. */
 @Composable
-fun TimerPage(vm: TimerViewModel = hiltViewModel()) {
+fun TimerPage(onOpenSettings: (() -> Unit)? = null, vm: TimerViewModel = hiltViewModel()) {
     val context = LocalContext.current
     val alarms by vm.alarms.collectAsStateWithLifecycle()
     val timer by vm.timer.collectAsStateWithLifecycle()
@@ -97,8 +101,10 @@ fun TimerPage(vm: TimerViewModel = hiltViewModel()) {
 
     // Permissions: re-checked on every resume (the user may come back from Settings).
     var missing by remember { mutableStateOf(missingPermissions(context)) }
+    var reliabilityHint by remember { mutableStateOf(reliabilityHintText(context)) }
     LifecycleResumeEffect(Unit) {
         missing = missingPermissions(context)
+        reliabilityHint = reliabilityHintText(context)
         onPauseOrDispose {}
     }
     var askedNotifications by rememberSaveable { mutableStateOf(false) }
@@ -133,6 +139,7 @@ fun TimerPage(vm: TimerViewModel = hiltViewModel()) {
             val notice = Modifier.padding(end = 110.dp, bottom = 8.dp) // keep clear of the corner clock
             val ring = ringing
             val firstMissing = missing.firstOrNull()
+            val hint = reliabilityHint
             val snoozed = alarms.filter { it.snoozeUntil != null }.minByOrNull { it.snoozeUntil!! } // C4
             val timeFmt = rememberTimeFormatter(amPm = true)
             if (ring != null) {
@@ -148,7 +155,20 @@ fun TimerPage(vm: TimerViewModel = hiltViewModel()) {
                 }
             } else if (firstMissing != null) {
                 Notice(firstMissing.message, notice) {
-                    TextButton(onClick = { context.openSettings(firstMissing.fixIntent(context)) }) { Text("Fix") }
+                    TextButton(onClick = {
+                        firstMissing.fix(context)
+                        missing = missingPermissions(context)
+                    }) { Text(firstMissing.action) }
+                }
+            } else if (hint != null) {
+                Notice(hint, notice) {
+                    TextButton(onClick = {
+                        onOpenSettings?.invoke() ?: context.openSettings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    }) { Text("Open") }
+                    TextButton(onClick = {
+                        dismissReliabilityHint(context)
+                        reliabilityHint = null
+                    }) { Text("Dismiss") }
                 }
             }
             Row(Modifier.weight(1f)) {
@@ -220,7 +240,7 @@ fun TimerPage(vm: TimerViewModel = hiltViewModel()) {
             confirmButton = {
                 TextButton(onClick = {
                     showFullScreenPrompt = false
-                    context.openSettings(Missing.FULL_SCREEN.fixIntent(context))
+                    Missing.FULL_SCREEN.fix(context)
                 }) { Text("Open settings") }
             },
             dismissButton = { TextButton(onClick = { showFullScreenPrompt = false }) { Text("Not now") } },
@@ -432,29 +452,83 @@ private fun Modifier.consumeDown() = pointerInput(Unit) {
     awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume() }
 }
 
-private enum class Missing(val message: String) {
+/** Most serious first: the page shows one at a time. */
+private enum class Missing(val message: String, val action: String = "Fix") {
+    EXACT_ALARMS("Exact alarms are off: alarms and timers won't ring."), // C7
+    ALARM_VOLUME("Alarm volume is off: alarms will only vibrate.", "Turn up"), // C2
     NOTIFICATIONS("Notifications are off: alarms can't show Stop / Snooze."),
+    RING_CHANNEL("Ringing-alarm notifications are blocked or turned down: the ringing screen may not show."), // C20
     FULL_SCREEN("Full-screen alarms are off: alarms only show as a notification."),
-    EXACT_ALARMS("Exact alarms are off: alarms may ring late."),
     ;
 
     @SuppressLint("InlinedApi") // each entry is only listed on the SDK that has its screen
-    fun fixIntent(context: Context): Intent = when (this) {
-        NOTIFICATIONS -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-        FULL_SCREEN -> Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}"))
-        EXACT_ALARMS -> Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}"))
+    fun fix(context: Context) {
+        when (this) {
+            NOTIFICATIONS -> context.openSettings(appNotificationSettings(context))
+            FULL_SCREEN -> context.openSettings(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}")))
+            EXACT_ALARMS -> context.openSettings(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")))
+            RING_CHANNEL -> context.openSettings(
+                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    .putExtra(Settings.EXTRA_CHANNEL_ID, mutedRingChannel(context) ?: RingService.CHANNEL_RING),
+            )
+            ALARM_VOLUME -> {
+                // Q6: warn and offer this; ringing never changes the volume by itself.
+                val audio = context.getSystemService(AudioManager::class.java)
+                val target = (audio.getStreamMaxVolume(AudioManager.STREAM_ALARM) * 0.7f).roundToInt().coerceAtLeast(1)
+                runCatching { audio.setStreamVolume(AudioManager.STREAM_ALARM, target, AudioManager.FLAG_SHOW_UI) }
+                    .onFailure { context.openSettings(Intent(Settings.ACTION_SOUND_SETTINGS)) } // e.g. blocked by Do Not Disturb
+            }
+        }
+    }
+}
+
+private fun appNotificationSettings(context: Context) =
+    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+
+/** C20: a ring channel the user blocked or lowered below heads-up, or null. Channels not created yet are fine. */
+private fun mutedRingChannel(context: Context): String? {
+    val nm = context.getSystemService(NotificationManager::class.java)
+    return listOf(RingService.CHANNEL_RING, RingService.CHANNEL_FALLBACK).firstOrNull { id ->
+        nm.getNotificationChannel(id)?.let { it.importance < NotificationManager.IMPORTANCE_HIGH } == true
     }
 }
 
 private fun missingPermissions(context: Context): List<Missing> = buildList {
-    if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) add(Missing.NOTIFICATIONS)
-    if (Build.VERSION.SDK_INT >= 34 && !context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()) {
-        add(Missing.FULL_SCREEN)
-    }
     if (Build.VERSION.SDK_INT >= 31 && !context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()) {
         add(Missing.EXACT_ALARMS)
     }
+    if (context.getSystemService(AudioManager::class.java).getStreamVolume(AudioManager.STREAM_ALARM) == 0) add(Missing.ALARM_VOLUME)
+    if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+        add(Missing.NOTIFICATIONS)
+    } else if (mutedRingChannel(context) != null) {
+        add(Missing.RING_CHANNEL)
+    }
+    if (Build.VERSION.SDK_INT >= 34 && !context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()) {
+        add(Missing.FULL_SCREEN)
+    }
 }
+
+private const val PREFS = "timer_page"
+private const val KEY_RELIABILITY_DISMISSED = "reliability_hint_dismissed"
+
+/** Makers known to stop background apps (dontkillmyapp.com); the Settings card has their screens. */
+internal fun isAggressiveOem(manufacturer: String): Boolean =
+    manufacturer.trim().lowercase() in setOf("realme", "oppo", "oneplus", "xiaomi", "redmi", "poco", "samsung", "huawei", "honor", "vivo")
+
+/** C1: points to Settings > Keep alarms reliable until dismissed, on a known killer OEM or while battery-optimised. */
+private fun reliabilityHintText(context: Context): String? {
+    if (context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_RELIABILITY_DISMISSED, false)) return null
+    val optimised = !context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
+    return when {
+        isAggressiveOem(Build.MANUFACTURER) -> "This phone may stop Perch in the background. See Settings › Keep alarms reliable."
+        optimised -> "Battery optimisation can hold Perch back. See Settings › Keep alarms reliable."
+        else -> null
+    }
+}
+
+private fun dismissReliabilityHint(context: Context) =
+    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_RELIABILITY_DISMISSED, true).apply()
 
 /** Rounds up so the display reads 25:00 at start and 00:01 in the last second. */
 internal fun formatDuration(ms: Long): String {

@@ -230,8 +230,8 @@ class RingService : Service() {
         private const val ACTION_SNOOZE = "com.perch.timer.RING_SNOOZE"
         private const val ACTION_REPOST = "com.perch.timer.RING_REPOST"
         private const val ACTION_PLUS_MINUTE = "com.perch.timer.RING_PLUS_MINUTE"
-        private const val CHANNEL_RING = "alarm_ring"
-        private const val CHANNEL_FALLBACK = "alarm_ring_fallback"
+        internal const val CHANNEL_RING = "alarm_ring"
+        internal const val CHANNEL_FALLBACK = "alarm_ring_fallback"
         private const val NOTIFICATION_ID = 1001
         private const val FALLBACK_ID = 1002
         private const val AUTO_STOP_MS = 10 * 60_000L
