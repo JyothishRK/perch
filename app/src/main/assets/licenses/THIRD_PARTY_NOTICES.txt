@@ -1,0 +1,22 @@
+Perch includes the following third-party software. Shown in Settings > About & privacy.
+
+FONTS (SIL Open Font License 1.1, full text in OFL.txt)
+- Inter, Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
+- Oswald, Copyright 2016 The Oswald Project Authors (https://github.com/googlefonts/OswaldFont)
+
+LIBRARIES (Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0)
+- AndroidX and Jetpack Compose (activity, core, lifecycle, datastore, room, sqlite, hilt, compose and their dependencies), The Android Open Source Project
+- Kotlin standard library, kotlinx.coroutines, kotlinx.serialization, JetBrains s.r.o. and contributors
+- Dagger and Hilt, Accompanist, Guava (listenablefuture), The Dagger Authors / Google LLC
+- OkHttp and Okio, Square, Inc.
+- Coil, Coil Contributors
+- javax.inject / jakarta.inject, The JSR-330 Expert Group
+- JSR-305 annotations (com.google.code.findbugs), Apache License 2.0
+- JSpecify annotations, The JSpecify Authors
+
+GOOGLE PLAY SERVICES (play-services-auth)
+- Copyright Google LLC. Used under the Android Software Development Kit License
+  (https://developer.android.com/studio/terms).
+
+ALARM TONE
+- perch_alarm.wav was generated for Perch (commit 531390c) and is covered by Perch's own licence.
