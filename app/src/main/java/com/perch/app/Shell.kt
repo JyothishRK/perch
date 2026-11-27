@@ -144,7 +144,7 @@ private fun Pager(state: PagerState, onLongPress: () -> Unit) {
     ) { index ->
         when (Page.entries[index]) {
             Page.CLOCK -> ClockPage(onOpenSettings = onLongPress)
-            Page.TIMER -> TimerPage()
+            Page.TIMER -> TimerPage(onOpenSettings = onLongPress)
             Page.MEDIA -> NowPlayingPage()
             Page.CLAUDE -> ClaudeUsagePage(onOpenSettings = onLongPress)
             Page.PHOTOS -> PhotoFramePage(onLongPress = onLongPress)
