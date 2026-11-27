@@ -146,6 +146,10 @@ class AlarmScheduler @Inject constructor(
     /** Called when an alarm fires: repeating -> schedule next, one-shot -> disable. null = stale, don't ring. */
     suspend fun onAlarmFired(id: Int): AlarmEntity? = lock.withLock {
         val a = dao.alarm(id)?.takeIf { it.enabled } ?: return@withLock null
+        if (isAlreadyHandledFire(a.nextAt, now())) {
+            PerchLog.i(TAG, "alarm $id fired again after it moved on to ${Instant.ofEpochMilli(a.nextAt!!)}; not ringing twice")
+            return@withLock null
+        }
         if (a.days == 0) dao.disableAlarm(id) else schedule(a)
         a
     }
