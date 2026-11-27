@@ -4,6 +4,7 @@
     <!-- Also declared in :app; repeated so this module's lint sees them. -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- systemExempted is the FGS type for alarm apps holding USE_EXACT_ALARM (Android 14+). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />

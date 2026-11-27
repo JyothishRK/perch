@@ -100,7 +100,13 @@ class RingService : Service() {
         // Works when Perch is on screen (desk mode); otherwise background starts are blocked and the FSI takes over.
         runCatching { startActivity(Intent(this, RingingActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         vibrator.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 800, 800), 0), ALARM_ATTRS)
-        playJob = scope.launch { play(ring.soundUri) }
+        playJob = scope.launch {
+            try {
+                play(ring.soundUri) // the player holds its own wakelock once started
+            } finally {
+                RingWakeLock.release()
+            }
+        }
         autoStop = scope.launch {
             delay(AUTO_STOP_MS)
             PerchLog.i(TAG, "auto-stop after 10 min")
@@ -163,6 +169,7 @@ class RingService : Service() {
         NotificationManagerCompat.from(this).cancel(FALLBACK_ID)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
+        RingWakeLock.release()
     }
 
     override fun onDestroy() {
