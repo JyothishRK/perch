@@ -56,7 +56,7 @@ class PhotoSettingsViewModel @Inject constructor(
     val privacy: PhotoPrivacy,
 ) : ViewModel() {
     fun pick(uri: Uri) { viewModelScope.launch { settings.saveFolder(app, uri) } }
-    fun useDefaultFolder() { viewModelScope.launch { settings.setPhotoFolderUri(null) } }
+    fun useDefaultFolder() { viewModelScope.launch { settings.saveFolder(app, null) } }
     fun setSource(s: PhotoSource) { viewModelScope.launch { settings.setPhotoSource(s) } }
     fun setInterval(sec: Int) { viewModelScope.launch { settings.setPhotoIntervalSec(sec) } }
     fun setShuffle(on: Boolean) { viewModelScope.launch { settings.setPhotoShuffle(on) } }
