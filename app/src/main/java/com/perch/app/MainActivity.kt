@@ -48,10 +48,11 @@ class MainActivity : ComponentActivity() {
             runCatching { alarmScheduler.rescheduleAll() }.onFailure { PerchLog.e("MainActivity", "rescheduleAll failed", it) }
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            hide(WindowInsetsCompat.Type.systemBars())
+        // Draw into the camera cutout in landscape too, so the black canvas reaches the edge.
+        window.attributes = window.attributes.also {
+            it.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
+        hideSystemBars()
         // ponytail: one tiny DataStore read on the main thread so the saved page is there on frame 1.
         // Bounded and guarded: a slow or broken store opens on the Clock page instead of hanging or crashing.
         val initial = runCatching { runBlocking { withTimeoutOrNull(FIRST_READ_TIMEOUT_MS) { settings.lastPage.first() } } }
@@ -61,6 +62,19 @@ class MainActivity : ComponentActivity() {
             val night = nightState()
             LaunchedEffect(night) { setBrightness(if (night) NIGHT_BRIGHTNESS else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) }
             PerchShell(initial, settings, ticker, pageVisibility, night)
+        }
+    }
+
+    // Dialogs, the notification shade and permission screens bring the bars back; hide them again on return.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
+    }
+
+    private fun hideSystemBars() {
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
         }
     }
 
