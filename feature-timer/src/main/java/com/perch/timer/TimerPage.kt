@@ -78,6 +78,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -519,8 +521,8 @@ private enum class Missing(val message: String, val action: String = "Fix") {
     fun fix(context: Context) {
         when (this) {
             NOTIFICATIONS -> context.openSettings(appNotificationSettings(context))
-            FULL_SCREEN -> context.openSettings(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}")))
-            EXACT_ALARMS -> context.openSettings(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")))
+            FULL_SCREEN -> context.openSettings(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, "package:${context.packageName}".toUri()))
+            EXACT_ALARMS -> context.openSettings(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, "package:${context.packageName}".toUri()))
             RING_CHANNEL -> context.openSettings(
                 Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                     .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
@@ -582,7 +584,7 @@ private fun reliabilityHintText(context: Context): String? {
 }
 
 private fun dismissReliabilityHint(context: Context) =
-    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_RELIABILITY_DISMISSED, true).apply()
+    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean(KEY_RELIABILITY_DISMISSED, true) }
 
 /** Rounds up so the display reads 25:00 at start and 00:01 in the last second. */
 internal fun formatDuration(ms: Long): String {

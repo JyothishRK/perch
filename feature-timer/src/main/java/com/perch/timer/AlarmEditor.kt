@@ -1,7 +1,6 @@
 package com.perch.timer
 
 import android.content.Context
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -59,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -317,4 +317,4 @@ private fun UnitLabel(text: String) {
 private fun twoDigits(n: Int) = n.toString().padStart(2, '0')
 
 private fun canOpen(context: Context, uri: String): Boolean =
-    runCatching { context.contentResolver.openAssetFileDescriptor(Uri.parse(uri), "r")?.use { true } ?: false }.getOrDefault(false)
+    runCatching { context.contentResolver.openAssetFileDescriptor(uri.toUri(), "r")?.use { true } ?: false }.getOrDefault(false)

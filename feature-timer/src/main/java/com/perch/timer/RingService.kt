@@ -24,6 +24,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import com.perch.core.log.PerchLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -261,7 +262,7 @@ class RingService : Service() {
         }
 
         /** The self-generated tone in res/raw: always readable, also in direct boot. */
-        internal fun bundledToneUri(context: Context): Uri = Uri.parse("android.resource://${context.packageName}/${R.raw.perch_alarm}")
+        internal fun bundledToneUri(context: Context): Uri = "android.resource://${context.packageName}/${R.raw.perch_alarm}".toUri()
 
         fun stop(context: Context) = context.startService(Intent(context, RingService::class.java).setAction(ACTION_STOP))
         fun snooze(context: Context) = context.startService(Intent(context, RingService::class.java).setAction(ACTION_SNOOZE))
