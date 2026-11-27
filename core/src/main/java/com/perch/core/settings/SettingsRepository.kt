@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -50,6 +51,7 @@ class SettingsRepository internal constructor(private val store: DataStore<Prefe
         val claudeOrgUuid = stringPreferencesKey("claude_org_uuid")
         val claudePlanName = stringPreferencesKey("claude_plan_name")
         val keepScreenOn = stringPreferencesKey("keep_screen_on")
+        val nightBrightness = floatPreferencesKey("night_brightness")
     }
 
     private fun <T> read(f: (Preferences) -> T): Flow<T> =
@@ -94,6 +96,11 @@ class SettingsRepository internal constructor(private val store: DataStore<Prefe
     val nightDimEnabled: Flow<Boolean> = read { it[K.nightDimEnabled] ?: true }
     suspend fun setNightDimEnabled(value: Boolean) = write(K.nightDimEnabled, value)
 
+    /** Window brightness (0..1) while night dimming is on. */
+    val nightBrightness: Flow<Float> =
+        read { (it[K.nightBrightness] ?: DEFAULT_NIGHT_BRIGHTNESS).coerceIn(NIGHT_BRIGHTNESS_RANGE) }
+    suspend fun setNightBrightness(value: Float) = write(K.nightBrightness, value.coerceIn(NIGHT_BRIGHTNESS_RANGE))
+
     val claudeOrgUuid: Flow<String?> = read { it[K.claudeOrgUuid] }
     suspend fun setClaudeOrgUuid(value: String?) = write(K.claudeOrgUuid, value)
 
@@ -106,5 +113,7 @@ class SettingsRepository internal constructor(private val store: DataStore<Prefe
 
     companion object {
         val PHOTO_INTERVAL_RANGE = 10..600
+        const val DEFAULT_NIGHT_BRIGHTNESS = 0.05f
+        val NIGHT_BRIGHTNESS_RANGE = 0.01f..0.3f
     }
 }

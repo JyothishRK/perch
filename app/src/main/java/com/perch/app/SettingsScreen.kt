@@ -27,6 +27,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -46,6 +48,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,6 +62,7 @@ import com.perch.app.settings.SettingsViewModel
 import com.perch.claude.ClaudeSettingsSection
 import com.perch.core.log.PerchLog
 import com.perch.core.settings.KeepScreenOn
+import com.perch.core.settings.SettingsRepository
 import com.perch.core.time.rememberIs24Hour
 import com.perch.core.time.rememberTimeFormatter
 import com.perch.core.ui.PageScaffold
@@ -68,6 +73,7 @@ import com.perch.photos.PhotoSettingsSection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalTime
+import kotlin.math.roundToInt
 
 /** Opened by long-press, never a pager page. Landscape: one scrollable column, sections in order. */
 @Composable
@@ -96,6 +102,7 @@ fun SettingsScreen(onClose: () -> Unit) {
             NightDimSection(state, vm)
             BatterySection()
             LogsSection()
+            AboutSection()
         }
     }
 }
@@ -109,11 +116,11 @@ private fun SettingsSection(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun SettingRow(label: String, value: String, enabled: Boolean = true, onClick: () -> Unit) {
+private fun SettingRow(label: String, value: String, enabled: Boolean = true, onClick: (() -> Unit)?) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(enabled = enabled, onClick = onClick)
+            .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)
             .padding(vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
@@ -170,6 +177,28 @@ private fun NightDimSection(state: SettingsState, vm: SettingsViewModel) {
         }
         SettingRow("Dim from", fmt.format(state.nightStart), enabled = state.nightDimEnabled) { editing = NightEdit.START }
         SettingRow("Dim until", fmt.format(state.nightEnd), enabled = state.nightDimEnabled) { editing = NightEdit.END }
+        if (state.nightDimEnabled && state.nightStart == state.nightEnd) {
+            Text(
+                "Start and end are the same time, so dimming never turns on.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.tertiary,
+            )
+        }
+        // Local while dragging; saved once on release so DataStore isn't written on every frame.
+        var level by remember(state.nightBrightness) { mutableFloatStateOf(state.nightBrightness) }
+        Text(
+            "Night brightness  ${(level * 100).roundToInt()}%",
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (state.nightDimEnabled) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Slider(
+            value = level,
+            onValueChange = { level = it },
+            onValueChangeFinished = { vm.setNightBrightness(level) },
+            valueRange = SettingsRepository.NIGHT_BRIGHTNESS_RANGE,
+            enabled = state.nightDimEnabled,
+            modifier = Modifier.semantics { contentDescription = "Night brightness" },
+        )
     }
 
     editing?.let { which ->
@@ -245,6 +274,15 @@ private fun BatterySection() {
             }) { Text("Allow unrestricted battery") }
         }
     }
+}
+
+@Composable
+private fun AboutSection() {
+    val context = LocalContext.current
+    val version = remember {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
+    }
+    SettingsSection("About") { SettingRow("Version", version, onClick = null) }
 }
 
 @Composable

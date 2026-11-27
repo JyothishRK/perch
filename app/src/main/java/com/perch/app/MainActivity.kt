@@ -74,7 +74,8 @@ class MainActivity : ComponentActivity() {
             .getOrNull() ?: 0
         setContent {
             val night = nightState()
-            LaunchedEffect(night) { setBrightness(if (night) NIGHT_BRIGHTNESS else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) }
+            val nightLevel by settings.nightBrightness.collectAsState(initial = SettingsRepository.DEFAULT_NIGHT_BRIGHTNESS)
+            LaunchedEffect(night, nightLevel) { setBrightness(if (night) nightLevel else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) }
             PerchShell(initial, settings, ticker, pageVisibility, night)
         }
     }
@@ -131,7 +132,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
-        const val NIGHT_BRIGHTNESS = 0.05f
         const val FIRST_READ_TIMEOUT_MS = 500L
     }
 }

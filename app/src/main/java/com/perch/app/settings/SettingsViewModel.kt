@@ -19,6 +19,7 @@ data class SettingsState(
     val nightStart: LocalTime,
     val nightEnd: LocalTime,
     val keepScreenOn: KeepScreenOn = KeepScreenOn.WHEN_CHARGING,
+    val nightBrightness: Float = SettingsRepository.DEFAULT_NIGHT_BRIGHTNESS,
 )
 
 @HiltViewModel
@@ -30,6 +31,7 @@ class SettingsViewModel @Inject constructor(private val repo: SettingsRepository
         repo.nightEnd,
         repo.keepScreenOn,
     ) { alarm, dim, start, end, keep -> SettingsState(alarm, dim, start, end, keep) }
+        .combine(repo.nightBrightness) { s, level -> s.copy(nightBrightness = level) }
         .stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(5_000),
@@ -50,6 +52,10 @@ class SettingsViewModel @Inject constructor(private val repo: SettingsRepository
 
     fun setNightEnd(time: LocalTime) {
         viewModelScope.launch { repo.setNightEnd(time) }
+    }
+
+    fun setNightBrightness(value: Float) {
+        viewModelScope.launch { repo.setNightBrightness(value) }
     }
 
     fun setKeepScreenOn(value: KeepScreenOn) {
