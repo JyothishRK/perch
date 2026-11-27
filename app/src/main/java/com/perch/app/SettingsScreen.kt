@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -44,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -155,17 +157,16 @@ private fun NightDimSection(state: SettingsState, vm: SettingsViewModel) {
     val fmt = rememberTimeFormatter(amPm = true)
 
     SettingsSection("Night dimming") {
+        // The whole row is one switch for touch and TalkBack ("Dim at night, switch, on").
         Row(
-            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            Modifier.fillMaxWidth()
+                .toggleable(value = state.nightDimEnabled, role = Role.Switch, onValueChange = vm::setNightDimEnabled)
+                .padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("Dim at night", style = MaterialTheme.typography.bodyLarge)
-            Switch(
-                checked = state.nightDimEnabled,
-                onCheckedChange = { vm.setNightDimEnabled(it) },
-                colors = perchSwitchColors(),
-            )
+            Switch(checked = state.nightDimEnabled, onCheckedChange = null, colors = perchSwitchColors())
         }
         SettingRow("Dim from", fmt.format(state.nightStart), enabled = state.nightDimEnabled) { editing = NightEdit.START }
         SettingRow("Dim until", fmt.format(state.nightEnd), enabled = state.nightDimEnabled) { editing = NightEdit.END }
