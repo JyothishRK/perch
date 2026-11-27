@@ -46,6 +46,7 @@ import okhttp3.RequestBody
 import okhttp3.Response
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -55,7 +56,8 @@ import kotlin.coroutines.resumeWithException
 
 /**
  * Google Photos via the Picker API: the user picks photos in Google's picker, we download them into
- * filesDir/gphotos (baseUrls expire, files don't). Runs in its own scope so leaving the screen doesn't stop it.
+ * filesDir/gphotos (baseUrls expire, files don't), encrypted with a Keystore key (PhotoCrypto.kt). Runs in its own
+ * scope so leaving the screen doesn't stop it.
  * Tokens stay in memory only and are never logged.
  */
 @Singleton
@@ -94,6 +96,7 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
         val pending = prefs.getString(KEY_SESSION, null)
         job = scope.launch {
             cleanStale(keepOrphans = pending != null)
+            secureCopies()
             refreshLibrary()
             if (pending != null) runImport(pending)
         }
@@ -108,6 +111,48 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
                 (!keepOrphans && index != null && f.extension == "jpg" && f.nameWithoutExtension !in ids)
             if (stale) f.delete()
         }
+    }
+
+    /**
+     * Checks the Keystore key still reads the copies, then encrypts any plaintext copies an older version left
+     * (in place: a .part, then a rename, so a kill midway loses nothing). A lost key drops the copies: they can never
+     * be shown again. Never throws: this runs in a scope with no handler.
+     */
+    private suspend fun secureCopies() {
+        if (!dir.isDirectory) return
+        try {
+            val key = PhotoKeystore.key()
+            val check = File(dir, KEY_CHECK)
+            if (check.exists()) {
+                val ok = DecryptingInputStream(check.inputStream(), key).use { it.readBytes() }.contentEquals(KEY_CHECK_BYTES)
+                if (!ok) throw javax.crypto.AEADBadTagException("key check mismatch")
+            } else writeKeyCheck(key)
+            dir.listFiles().orEmpty().filter { it.extension == "jpg" && !isEncryptedPhoto(it) }.forEach { f ->
+                currentCoroutineContext().ensureActive()
+                val tmp = File(dir, "${f.nameWithoutExtension}.part")
+                f.inputStream().use { encryptFile(it, tmp, key) }
+                if (!tmp.renameTo(f)) tmp.delete()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (isKeyLost(e)) {
+                PerchLog.w(TAG, "photo key lost, removing the downloaded copies", e)
+                dir.deleteRecursively()
+                PhotoKeystore.delete()
+                _status.value = Status(message = KEY_LOST, isError = true)
+            } else {
+                PerchLog.w(TAG, "couldn't encrypt the downloaded photos yet", e) // e.g. a full disk: try again next start
+                dir.listFiles().orEmpty().filter { it.extension == "part" }.forEach { it.delete() }
+            }
+        }
+    }
+
+    /** A tiny file encrypted with the current key, so a later start can tell a lost key from one broken photo. */
+    private fun writeKeyCheck(key: javax.crypto.SecretKey) {
+        val tmp = File(dir, "$KEY_CHECK.part")
+        encryptFile(KEY_CHECK_BYTES.inputStream(), tmp, key)
+        tmp.renameTo(File(dir, KEY_CHECK))
     }
 
     /** Interactive step, called from the UI: returns a consent PendingIntent when Google needs to ask. */
@@ -305,15 +350,20 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
             if (!r.isSuccessful) { PerchLog.w(TAG, "download HTTP ${r.code}"); return false }
             val tmp = File(dir, "${safeId(id)}.part")
             try {
-                val out = try { tmp.outputStream() } catch (e: IOException) { throw ImportError(STORAGE_FULL) }
+                val key = PhotoKeystore.key()
+                if (!File(dir, KEY_CHECK).exists()) try { writeKeyCheck(key) } catch (e: IOException) { throw ImportError(STORAGE_FULL) }
+                val out = try { FileOutputStream(tmp) } catch (e: IOException) { throw ImportError(STORAGE_FULL) }
                 out.use {
+                    // Encrypted as it streams in: the plaintext never touches the disk.
+                    val enc = EncryptingOutputStream(out, key)
                     val input = r.body.byteStream()
                     val buf = ByteArray(64 * 1024)
                     while (true) {
                         val n = input.read(buf) // network errors stay IOExceptions
                         if (n < 0) break
-                        try { out.write(buf, 0, n) } catch (e: IOException) { throw ImportError(STORAGE_FULL) }
+                        try { enc.write(buf, 0, n) } catch (e: IOException) { throw ImportError(STORAGE_FULL) }
                     }
+                    try { enc.finish(); out.fd.sync() } catch (e: IOException) { throw ImportError(STORAGE_FULL) }
                 }
                 return tmp.renameTo(target)
             } finally {
@@ -431,6 +481,10 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
         private const val MAX_PX = 1920 // a phone screen; owner decision Q10
         private const val MIN_FREE_BYTES = 500L * 1024 * 1024
         private const val LOW_SPACE = "Less than 500 MB is free on this phone, so Perch stopped downloading. Free up space, then tap Add photos."
+        private const val KEY_CHECK = "key.check"
+        private val KEY_CHECK_BYTES = "perch-gphotos".toByteArray()
+        private const val KEY_LOST = "Perch can no longer read the downloaded Google Photos on this phone (its security key " +
+            "was reset), so it removed them. Tap Add photos to add them again."
         private const val STORAGE_FULL = "Phone storage is full. Free up space, then tap Add photos to continue."
         private val JSON = "application/json".toMediaType()
 
