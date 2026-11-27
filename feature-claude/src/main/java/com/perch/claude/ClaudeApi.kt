@@ -94,10 +94,17 @@ internal fun classify(code: Int, contentType: String?, cfMitigated: Boolean, bod
 internal fun normalizeSessionKey(raw: String): String? {
     val quotes = charArrayOf('"', '\'', '\u201C', '\u201D', '\u2018', '\u2019')
     val cleaned = raw.trim().trim(*quotes).trim()
-    // A whole "a=1; sessionKey=...; b=2" cookie string (or Cookie: header) works too.
-    val key = (if ("sessionKey=" in cleaned) cleaned.substringAfter("sessionKey=") else cleaned)
-        .substringBefore(';').trim().trim(*quotes)
+    // A whole "a=1; sessionKey=...; b=2" cookie string (or Cookie: header) works too. The name must
+    // start the string or follow ';', whitespace or "Cookie:", so "xsessionKey=" is not the key.
+    val match = SESSION_KEY_NAME.find(cleaned)
+    val key = when {
+        match != null -> cleaned.substring(match.range.last + 1)
+        "sessionKey=" in cleaned || ';' in cleaned -> return null // a cookie string without the key
+        else -> cleaned
+    }.substringBefore(';').trim().trim(*quotes)
     return key.takeIf { isValidSessionKey(it) }
 }
+
+private val SESSION_KEY_NAME = Regex("""(?:^|[;\s]|(?i:cookie):)sessionKey=""")
 
 internal fun isValidSessionKey(key: String): Boolean = key.isNotEmpty() && key.all { it.code in 0x21..0x7E }

@@ -15,6 +15,14 @@ class SessionKeyTest {
         assertEquals("sk-abc", normalizeSessionKey("lastActiveOrg=x; sessionKey=\"sk-abc\""))
     }
 
+    @Test fun matchesOnlyTheExactCookieName() {
+        assertEquals("sk-fake", normalizeSessionKey("Cookie:sessionKey=sk-fake"))
+        assertEquals("sk-fake", normalizeSessionKey("a=1;sessionKey=sk-fake"))
+        assertEquals("sk-fake", normalizeSessionKey("xsessionKey=sk-wrong; sessionKey=sk-fake"))
+        assertNull(normalizeSessionKey("xsessionKey=sk-wrong"))
+        assertNull(normalizeSessionKey("a=1; xsessionKey=sk-wrong; b=2"))
+    }
+
     @Test fun rejectsBadChars() {
         assertNull(normalizeSessionKey(""))
         assertNull(normalizeSessionKey("sk-a​bc"))
