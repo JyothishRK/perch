@@ -72,7 +72,7 @@ interface TimerDao {
     suspend fun clearTimer()
 }
 
-@Database(entities = [AlarmEntity::class, TimerEntity::class], version = 2, exportSchema = false)
+@Database(entities = [AlarmEntity::class, TimerEntity::class], version = 2, exportSchema = true)
 abstract class TimerDatabase : RoomDatabase() {
     abstract fun dao(): TimerDao
 }
