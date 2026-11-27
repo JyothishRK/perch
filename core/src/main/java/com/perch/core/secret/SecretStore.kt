@@ -4,7 +4,6 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
-import android.util.Base64
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
@@ -58,6 +57,37 @@ internal fun isPermanentDecryptFailure(t: Throwable): Boolean =
         t is InvalidKeyException || // many Keystore builds report a dead key this way
         t is UnrecoverableKeyException
 
+private const val TRANSFORMATION = "AES/GCM/NoPadding"
+private const val IV_LEN = 12
+
+/**
+ * Stored blob format. v1 (legacy, no prefix): Base64(iv + ciphertext), no AAD.
+ * v2: "v2:" + Base64(iv + ciphertext), with the slot name as GCM AAD, so a blob copied into another
+ * slot fails to decrypt. ':' is not in the Base64 alphabet, so the two can never be confused.
+ */
+internal const val V2_PREFIX = "v2:"
+
+internal class Decrypted(val value: String, val legacy: Boolean)
+
+internal fun encryptBlob(jca: JcaKey, slot: SecretKey, value: String): String {
+    val cipher = Cipher.getInstance(TRANSFORMATION)
+    cipher.init(Cipher.ENCRYPT_MODE, jca)
+    cipher.updateAAD(slot.name.toByteArray(Charsets.UTF_8))
+    val bytes = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+    return V2_PREFIX + java.util.Base64.getEncoder().encodeToString(bytes)
+}
+
+/** Legacy blobs decrypt without AAD (they were written without it) and come back flagged for re-encryption. */
+internal fun decryptBlob(jca: JcaKey, slot: SecretKey, blob: String): Decrypted {
+    val legacy = !blob.startsWith(V2_PREFIX)
+    val bytes = java.util.Base64.getMimeDecoder().decode(blob.removePrefix(V2_PREFIX)) // lenient, like android.util.Base64
+    require(bytes.size > IV_LEN) { "blob too short" }
+    val cipher = Cipher.getInstance(TRANSFORMATION)
+    cipher.init(Cipher.DECRYPT_MODE, jca, GCMParameterSpec(128, bytes, 0, IV_LEN))
+    if (!legacy) cipher.updateAAD(slot.name.toByteArray(Charsets.UTF_8))
+    return Decrypted(String(cipher.doFinal(bytes, IV_LEN, bytes.size - IV_LEN), Charsets.UTF_8), legacy)
+}
+
 /** AES-256-GCM with a non-exportable Android Keystore key; ciphertext lives in its own DataStore. */
 @Singleton
 internal class KeystoreSecretStore @Inject constructor(@ApplicationContext context: Context) : SecretStore {
@@ -69,10 +99,9 @@ internal class KeystoreSecretStore @Inject constructor(@ApplicationContext conte
             .onFailure { PerchLog.e(TAG, "secret store read failed", it) }
             .getOrNull() ?: return@withContext null
         runCatching {
-            val bytes = Base64.decode(blob, Base64.NO_WRAP)
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, IV_LEN))
-            String(cipher.doFinal(bytes, IV_LEN, bytes.size - IV_LEN), Charsets.UTF_8)
+            val d = decryptBlob(key(), key, blob)
+            if (d.legacy) migrate(key, blob, d.value)
+            d.value
         }.getOrElse {
             if (isPermanentDecryptFailure(it)) {
                 PerchLog.e(TAG, "secret ${key.name} unreadable, clearing", it)
@@ -85,11 +114,18 @@ internal class KeystoreSecretStore @Inject constructor(@ApplicationContext conte
     }
 
     override suspend fun put(key: SecretKey, value: String) = withContext(Dispatchers.IO) {
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        val blob = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
-        store.edit { it[pref(key)] = Base64.encodeToString(blob, Base64.NO_WRAP) }
+        val blob = encryptBlob(key(), key, value)
+        store.edit { it[pref(key)] = blob }
         Unit
+    }
+
+    /** Re-encrypts a legacy blob as v2. Best effort: on failure the legacy blob stays and is retried next read. */
+    private suspend fun migrate(key: SecretKey, legacyBlob: String, value: String) {
+        runCatching {
+            val blob = encryptBlob(key(), key, value)
+            // Only replace the blob we read, never a newer value a concurrent put() wrote.
+            store.edit { if (it[pref(key)] == legacyBlob) it[pref(key)] = blob }
+        }.onFailure { PerchLog.w(TAG, "secret ${key.name} migration to v2 failed, keeping legacy blob", it) }
     }
 
     override suspend fun contains(key: SecretKey): Boolean = withContext(Dispatchers.IO) {
@@ -121,8 +157,6 @@ internal class KeystoreSecretStore @Inject constructor(@ApplicationContext conte
     private companion object {
         const val KEYSTORE = "AndroidKeyStore"
         const val ALIAS = "perch_secrets"
-        const val TRANSFORMATION = "AES/GCM/NoPadding"
-        const val IV_LEN = 12
         const val TAG = "SecretStore"
     }
 }
