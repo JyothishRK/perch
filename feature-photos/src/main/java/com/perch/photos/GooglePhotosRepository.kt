@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.core.content.edit
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.ClearTokenRequest
@@ -85,7 +86,27 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
     private val _library = MutableStateFlow(Library())
     val library: StateFlow<Library> = _library.asStateFlow()
 
-    init { scope.launch { refreshLibrary() } }
+    // The picker session id outlives the process: if Perch is killed mid-import, the next start resumes it.
+    private val prefs = app.getSharedPreferences("gphotos_import", Context.MODE_PRIVATE)
+
+    init {
+        val pending = prefs.getString(KEY_SESSION, null)
+        job = scope.launch {
+            cleanStale(keepOrphans = pending != null)
+            refreshLibrary()
+            if (pending != null) runImport(pending)
+        }
+    }
+
+    /** Leftovers of a killed import: partial downloads, a half-written index, and (unless resuming) unindexed files. */
+    private fun cleanStale(keepOrphans: Boolean) {
+        val ids = readIndex(dir).map { safeId(it.id) }.toSet()
+        dir.listFiles().orEmpty().forEach { f ->
+            val stale = f.extension == "part" || f.name == "index.json.tmp" ||
+                (!keepOrphans && f.extension == "jpg" && f.nameWithoutExtension !in ids)
+            if (stale) f.delete()
+        }
+    }
 
     /** Interactive step, called from the UI: returns a consent PendingIntent when Google needs to ask. */
     suspend fun authorize(): Auth {
@@ -126,16 +147,31 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
         }
     }
 
-    private suspend fun runImport() {
+    /** A new import, or with [resumeId] the picker session a killed process left behind. */
+    private suspend fun runImport(resumeId: String? = null) {
         val have = readIndex(dir).toMutableList()
         var added = 0
         var failed = 0
-        var sessionId: String? = null
+        var sessionId: String? = resumeId
         try {
-            status("Opening Google Photos…")
-            val session = parseSession(call("POST", "$API/sessions", "{}".toRequestBody(JSON)))
-            sessionId = session.id
-            openPicker(session.pickerUri ?: throw ImportError("Google Photos didn't return a picker link."))
+            val session = if (resumeId != null) {
+                status("Resuming your Google Photos import…")
+                try {
+                    parseSession(call("GET", "$API/sessions/$resumeId"))
+                } catch (e: ImportError) {
+                    if (!isSessionGone(e.code)) throw e
+                    sessionId = null
+                    _status.value = Status() // the session expired meanwhile: nothing to resume
+                    return
+                }
+            } else {
+                status("Opening Google Photos…")
+                parseSession(call("POST", "$API/sessions", "{}".toRequestBody(JSON))).also {
+                    sessionId = it.id
+                    prefs.edit { putString(KEY_SESSION, it.id) }
+                    openPicker(it.pickerUri ?: throw ImportError("Google Photos didn't return a picker link."))
+                }
+            }
             waitForPick(session)
 
             status("Getting the list of picked photos…")
@@ -175,6 +211,7 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
             withContext(NonCancellable) {
                 if (added > 0) writeIndex(dir, have)
                 refreshLibrary()
+                prefs.edit { remove(KEY_SESSION) }
                 sessionId?.let { id -> runCatching { call("DELETE", "$API/sessions/$id") } }
             }
         }
@@ -346,6 +383,7 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
         const val SCOPE = "https://www.googleapis.com/auth/photospicker.mediaitems.readonly"
         private const val API = "https://photospicker.googleapis.com/v1"
         private const val TAG = "GooglePhotos"
+        private const val KEY_SESSION = "session_id"
         private const val DEFAULT_POLL_MS = 5_000L
         private const val DEFAULT_TIMEOUT_MS = 30 * 60_000L
         private const val TOKEN_REUSE_MS = 10 * 60_000L
