@@ -1,7 +1,8 @@
 package com.perch.app
 
+import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
@@ -265,11 +266,11 @@ private fun BatterySection() {
         )
         if (!exempt) {
             Button(onClick = {
-                context.startActivity(
-                    Intent(
-                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                        Uri.parse("package:${context.packageName}"),
-                    ),
+                startFirst(
+                    context,
+                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:${context.packageName}".toUri()),
+                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                    appDetailsIntent(context),
                 )
             }) { Text("Allow unrestricted battery") }
         }
@@ -283,6 +284,16 @@ private fun AboutSection() {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
     }
     SettingsSection("About") { SettingRow("Version", version, onClick = null) }
+}
+
+private fun appDetailsIntent(context: Context) =
+    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri())
+
+/** Starts the first intent the device accepts; OEM builds often lack or block some settings screens. */
+private fun startFirst(context: Context, vararg intents: Intent): Boolean = intents.any { intent ->
+    runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        .onFailure { PerchLog.w("Settings", "can't open ${intent.component ?: intent.action}", it) }
+        .isSuccess
 }
 
 @Composable
