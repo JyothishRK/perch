@@ -287,14 +287,24 @@ private fun AboutSection() {
 
 @Composable
 private fun LogsSection() {
+    val context = LocalContext.current
     var showLogs by rememberSaveable { mutableStateOf(false) }
     var lines by remember { mutableStateOf(emptyList<String>()) }
+    // Reload whenever the viewer is shown, including after the activity is recreated with it open.
+    LaunchedEffect(showLogs) { if (showLogs) lines = PerchLog.entries() }
 
     SettingsSection("Logs") {
-        Button(onClick = {
-            showLogs = !showLogs
-            lines = PerchLog.entries()
-        }) { Text(if (showLogs) "Hide logs" else "View logs") }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = { showLogs = !showLogs }) { Text(if (showLogs) "Hide logs" else "View logs") }
+            // PerchLog already redacts secrets; the share sheet lets the user pick where it goes.
+            OutlinedButton(onClick = {
+                val send = Intent(Intent.ACTION_SEND)
+                    .setType("text/plain")
+                    .putExtra(Intent.EXTRA_SUBJECT, "Perch logs")
+                    .putExtra(Intent.EXTRA_TEXT, PerchLog.entries().joinToString("\n"))
+                runCatching { context.startActivity(Intent.createChooser(send, "Share logs")) }
+            }) { Text("Share") }
+        }
 
         if (showLogs) {
             val listState = rememberLazyListState()
