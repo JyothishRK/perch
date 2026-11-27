@@ -27,6 +27,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import com.perch.core.log.PerchLog
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -87,7 +88,8 @@ internal fun lostRing(saved: SavedRing?, ringingNow: Boolean): SavedRing? = save
  * the 10 minute auto-stop. If the service cannot start, a fallback notification rings on its own.
  */
 class RingService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    // M7: a failure in one job is logged; it must not take the process (and the ring) down.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + CoroutineExceptionHandler { _, e -> PerchLog.e(TAG, "ring job failed", e) })
     private var player: MediaPlayer? = null
     private var autoStop: Job? = null
     private var playJob: Job? = null
@@ -114,9 +116,8 @@ class RingService : Service() {
                 ring.rings.filter { it.snooze && !it.isTimer }.forEach { timerDeps().scheduler().snooze(it) }
             }
             ACTION_REPOST -> repost()
-            ACTION_PLUS_MINUTE -> {
-                _current.value?.rings?.firstOrNull { it.isTimer }?.let { timerDeps().scheduler().addMinute(it.label) }
-                stop()
+            ACTION_PLUS_MINUTE -> finishAfter { ring ->
+                ring.rings.firstOrNull { it.isTimer }?.let { timerDeps().scheduler().addMinute(it.label) }
             }
             else -> stop()
         }

@@ -2,7 +2,12 @@ package com.perch.timer
 
 import androidx.lifecycle.ViewModel
 import com.perch.core.settings.SettingsRepository
+import com.perch.core.log.PerchLog
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,6 +32,14 @@ class TimerViewModel @Inject constructor(
 ) : ViewModel() {
     /** C12: what "Default" means in the editor: the Settings alarm sound, or null for the system one. */
     val defaultSound: StateFlow<String?> = settings.alarmSoundUri.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    private val _errors = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    /** M7: a save that failed (disk full, database error), shown as a toast instead of crashing. */
+    val errors: SharedFlow<String> = _errors.asSharedFlow()
+    private val onError = CoroutineExceptionHandler { _, e ->
+        PerchLog.e("TimerViewModel", "timer or alarm change failed", e)
+        _errors.tryEmit("Couldn't save. Try again.")
+    }
 
     private val _lastDeleted = MutableStateFlow<AlarmEntity?>(null)
     /** C15: the alarm just deleted, offered for Undo for a few seconds. */
@@ -62,6 +75,6 @@ class TimerViewModel @Inject constructor(
     fun cancelSnooze(alarmId: Int) = io { scheduler.cancelSnooze(alarmId) }
 
     private fun io(block: suspend () -> Unit) {
-        viewModelScope.launch { block() }
+        viewModelScope.launch(onError) { block() }
     }
 }

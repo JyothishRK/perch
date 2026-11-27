@@ -15,11 +15,7 @@ import com.perch.core.log.PerchLog
 import com.perch.core.time.ClockTicker
 import com.perch.core.time.formatTime
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -68,9 +64,6 @@ class AlarmScheduler @Inject constructor(
     private val ticker: ClockTicker,
 ) {
     private val am = context.getSystemService(AlarmManager::class.java)
-
-    /** For writes that must outlive the caller: the ring service stops right after Snooze / +1 min. */
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** Serialises re-arming and fires (LOCKED_BOOT and BOOT arrive close together). */
     private val lock = Mutex()
@@ -204,9 +197,9 @@ class AlarmScheduler @Inject constructor(
             ?.let { PerchLog.e(TAG, "couldn't record the snooze of alarm $id; armed anyway", it) }
     }
 
-    /** C11: "+1 min" on a finished timer. Leaves a timer the user started meanwhile alone. */
-    fun addMinute(label: String) {
-        appScope.launch { if (dao.timer() == null) startTimer(label, 60_000) }
+    /** C11: "+1 min" on a finished timer. Leaves a timer the user started meanwhile alone. The ring service waits for it. */
+    suspend fun addMinute(label: String) {
+        if (dao.timer() == null) startTimer(label, 60_000)
     }
 
     suspend fun cancelSnooze(alarmId: Int) {
