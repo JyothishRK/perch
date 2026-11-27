@@ -71,4 +71,11 @@ class GooglePhotosIndexTest {
         assertEquals("This month", agoLabel(LocalDate.of(2026, 11, 1), today))
         assertEquals("This month", agoLabel(LocalDate.of(2026, 11, 30), today)) // clock skew / future
     }
+
+    @Test fun diskFullIsRecognisedThroughCauses() {
+        assertTrue(isDiskFull(java.io.IOException("write failed: ENOSPC (No space left on device)")))
+        assertTrue(isDiskFull(RuntimeException("wrapped", java.io.IOException("No space left on device"))))
+        assertFalse(isDiskFull(java.io.IOException("Connection reset")))
+        assertFalse(isDiskFull(java.io.IOException()))
+    }
 }

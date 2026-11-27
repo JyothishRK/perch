@@ -163,8 +163,13 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
         val previous = job
         return scope.launch {
             previous?.join()
-            writeIndex(dir, readIndex(dir).filterNot { safeId(it.id) == name })
-            File(dir, "$name.jpg").delete()
+            try {
+                writeIndex(dir, readIndex(dir).filterNot { safeId(it.id) == name })
+                File(dir, "$name.jpg").delete()
+            } catch (e: IOException) {
+                PerchLog.w(TAG, "remove failed", e) // the scope has no handler: an escape would crash the app
+                _status.value = Status(message = if (isDiskFull(e)) STORAGE_FULL else "Couldn't remove that photo.", isError = true)
+            }
             refreshLibrary()
         }.also { job = it }
     }
@@ -224,16 +229,24 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
             fail(e.message.orEmpty(), added)
         } catch (e: IOException) {
             // Stop cancels the in-flight call, which surfaces here as an IOException.
-            if (currentCoroutineContext().isActive) fail("Network problem talking to Google Photos.", added) else stopped(added)
+            if (isDiskFull(e)) fail(STORAGE_FULL, added)
+            else if (currentCoroutineContext().isActive) fail("Network problem talking to Google Photos.", added) else stopped(added)
         } catch (e: Exception) {
             PerchLog.w(TAG, "import failed", e)
             fail("Google Photos import failed (${e.javaClass.simpleName}).", added)
         } finally {
+            // Each step on its own: a full disk (ENOSPC) or any other failure here must not crash the app.
             withContext(NonCancellable) {
-                if (added > 0) writeIndex(dir, have)
-                refreshLibrary()
-                prefs.edit { remove(KEY_SESSION) }
-                sessionId?.let { id -> runCatching { call("DELETE", "$API/sessions/$id") } }
+                val failure = listOf(
+                    runCatching { if (added > 0) writeIndex(dir, have) },
+                    runCatching { refreshLibrary() },
+                    runCatching { prefs.edit { remove(KEY_SESSION) } },
+                    runCatching { sessionId?.let { id -> call("DELETE", "$API/sessions/$id") } },
+                ).firstNotNullOfOrNull { it.exceptionOrNull() }
+                if (failure != null) {
+                    PerchLog.w(TAG, "import clean-up failed", failure)
+                    if (isDiskFull(failure)) fail(STORAGE_FULL, 0)
+                }
             }
         }
     }
