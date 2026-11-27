@@ -80,3 +80,30 @@ lint clean against `app/lint-baseline.xml` (the 12 existing findings are frozen 
 - CI: `.github/workflows/ci.yml` runs test, lint, unsigned assembleRelease, gitleaks and OSV; on `v*` tags a
   `release` environment job builds the signed APK plus its SHA-256 as artifacts (no GitHub release is created).
 - Skipped for GitHub-only (D1): product flavors, bundleRelease/AAB, Play manifest removals.
+
+## Phase 2: fix batches (2026-11-28)
+
+Five batches in separate local clones (A timer, B Claude, C photos, D core/shell: Opus; E media/clock:
+Sonnet; C moved to Opus for the encryption work), merged into `release/prod-readiness` with no conflicts.
+Gate `./gradlew clean assembleRelease test lint`: **BUILD SUCCESSFUL**, **135 unit tests** (was 92), 0 failures,
+no new lint issues. Unsigned release APK 4.6 MB.
+
+| ID | State | Where |
+|---|---|---|
+| M2 | Fixed | redirects off, 3xx = UNAVAILABLE; `RedirectTest` (MockWebServer) |
+| M3 | Fixed | auto-stop armed before startForeground; `stopSelf()` if the retry fails |
+| M4 | Fixed | each `finally` step isolated; "Phone storage is full" message; `isDiskFull` test |
+| M5 | Fixed | claude cache corruption handler; handlers on Claude, ClockTicker and app scopes |
+| M7 | Fixed | scope handlers; CookieManager/WebStorage guarded; prefs and permission checks on IO (timer, photos, Settings) |
+| M8 | Fixed | `nextAt` dedupe (`FireDedupeTest`), snoozeUntil written before arming (`SnoozeOrderTest`), active ring persisted in DE prefs with "Missed alarm" after process death (`SavedRingTest`) |
+| M9 | Fixed | logcat only when debuggable; URI paths redacted in the DE log; SecretStore v2 blobs with slot-name AAD and lossless migration of legacy blobs (`SecretStoreTest`) |
+| M10 | Fixed | exact WebView hosts; Bearer token only to https `*.googleusercontent.com`; pickerUri only on `photos.google.com` |
+| M11 | Partial | About & privacy section, Limited Use line before the picker. Privacy policy row hidden until D6 URL is set; policy and consent screen are owner TODOs |
+| M13 | Fixed | ringing screen scrolls with Stop pinned; BigTime reads as one label (`SpokenTimeTest`) |
+| D3 | Fixed | Google Photos copies AES-256-GCM (Keystore key, 256 KiB chunks), streaming Coil fetcher, in-place migration (`PhotoCryptoTest`) |
+| D5 | Fixed | ApplicationExitInfo reasons logged once each (`ExitLogTest`) |
+| Others | Fixed | `xsessionKey=` bug, S11 clipboard clear + password keyboard, "Not affiliated" lines, PL3-style notification disclosure, volume observer, RTL (transport, wheels), PF-01/02/03/04/12 recomposition and animation fixes, AX-05 gear in TalkBack tree |
+
+Known leftovers: Compose has no `noPersonalizedLearning` flag (password keyboard type used instead); the
+pasted magic link isn't cleared from the clipboard; N9 (second ring can release the new ring's wakelock,
+low risk); `index.json` for Google Photos stays plaintext (ids, dates, filenames only).
