@@ -111,6 +111,12 @@ class RingService : Service() {
         releasePlayback()
         fallbackActive = false
         _current.value = ring
+        // M3: armed before anything can fail, so every path (fallback included) ends within 10 min.
+        autoStop = scope.launch {
+            delay(AUTO_STOP_MS)
+            PerchLog.i(TAG, "auto-stop after 10 min")
+            stop()
+        }
         try {
             ensureChannels(this)
             val notification = notification(this, ring, CHANNEL_RING)
@@ -120,13 +126,17 @@ class RingService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
         } catch (e: Exception) {
-            PerchLog.e(TAG, "startForeground failed, using fallback notification", e)
-            fallback(this, ring)
+            PerchLog.e(TAG, "startForeground failed (${e.javaClass.simpleName}), using fallback notification", e)
+            fallback(this, ring) // releases the wakelock: the notification rings by itself
             fallbackActive = true
             // startForegroundService() still requires a startForeground() call or the system kills the process.
-            // Retry once without the explicit type; if that also fails the insistent fallback notification still rings.
+            // Retry once without the explicit type; if that also fails, stop the service (the insistent fallback
+            // notification keeps ringing and times out by itself) instead of waiting for the system to crash us.
             runCatching { startForeground(NOTIFICATION_ID, notification(this, ring, CHANNEL_FALLBACK)) }
-                .onFailure { PerchLog.e(TAG, "startForeground retry failed", it) }
+                .onFailure {
+                    PerchLog.e(TAG, "startForeground retry failed (${it.javaClass.simpleName}), stopping the service", it)
+                    stopSelf() // onDestroy cancels the auto-stop; the notification's own timeout ends it
+                }
             return
         }
         // Works when Perch is on screen (desk mode); otherwise background starts are blocked and the FSI takes over.
@@ -138,11 +148,6 @@ class RingService : Service() {
             } finally {
                 RingWakeLock.release()
             }
-        }
-        autoStop = scope.launch {
-            delay(AUTO_STOP_MS)
-            PerchLog.i(TAG, "auto-stop after 10 min")
-            stop()
         }
     }
 
