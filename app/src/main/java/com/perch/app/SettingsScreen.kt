@@ -2,6 +2,7 @@ package com.perch.app
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.core.net.toUri
 import android.os.PowerManager
 import android.provider.Settings
@@ -10,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -101,6 +103,7 @@ fun SettingsScreen(onClose: () -> Unit) {
             AlarmSoundSection(state.alarmSoundUri, onChange = vm::setAlarmSoundUri)
             ScreenSection(state.keepScreenOn, vm::setKeepScreenOn)
             NightDimSection(state, vm)
+            ReliabilitySection()
             BatterySection()
             LogsSection()
             AboutSection()
@@ -284,6 +287,43 @@ private fun AboutSection() {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
     }
     SettingsSection("About") { SettingRow("Version", version, onClick = null) }
+}
+
+/** C1: OEM background killers (ColorOS, MIUI, One UI) can stop alarms after a reboot or a swipe-away. */
+@Composable
+private fun ReliabilitySection() {
+    val context = LocalContext.current
+    val maker = Build.MANUFACTURER
+    val screens = remember(maker) { reliabilityScreens(maker) }
+    SettingsSection("Keep alarms reliable") {
+        Text(
+            if (screens.isEmpty()) {
+                "Some phones stop apps in the background, which can keep alarms from ringing. Check that Perch can run without battery limits."
+            } else {
+                "Your phone may stop Perch in the background, so alarms might not ring after a restart. Allow these for Perch:"
+            },
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        if (isColorOs(maker)) {
+            Text(
+                "Also lock Perch in Recent apps; swiping it away stops its alarms on this phone.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            screens.forEach { screen ->
+                OutlinedButton(onClick = {
+                    val vendorIntents = screen.components.map { (pkg, cls) -> Intent().setClassName(pkg, cls) }
+                    startFirst(context, *vendorIntents.toTypedArray(), appDetailsIntent(context))
+                }) { Text(screen.label) }
+            }
+            OutlinedButton(onClick = { startFirst(context, appDetailsIntent(context)) }) { Text("App info") }
+        }
+        TextButton(onClick = {
+            startFirst(context, Intent(Intent.ACTION_VIEW, dontKillMyAppUrl(maker).toUri()))
+        }) { Text("More help for your phone (dontkillmyapp.com)") }
+    }
 }
 
 private fun appDetailsIntent(context: Context) =

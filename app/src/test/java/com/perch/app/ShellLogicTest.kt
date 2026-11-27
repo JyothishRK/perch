@@ -1,5 +1,6 @@
 package com.perch.app
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -40,5 +41,19 @@ class ShellLogicTest {
         }
         assertTrue(minX < -11f && maxX > 11f && minY < -11f && maxY > 11f)
         assertTrue(burnInOffset(-1L).first in range) // floorMod: no surprise on odd inputs
+    }
+}
+
+class OemReliabilityTest {
+    @Test fun vendorsMapToTheirScreens() {
+        assertTrue(isColorOs("realme") && isColorOs("OPPO") && isColorOs("OnePlus"))
+        assertFalse(isColorOs("Google"))
+        assertEquals("Allow auto-launch", reliabilityScreens("realme").first().label)
+        assertEquals("com.miui.securitycenter", reliabilityScreens("Redmi").single().components.first().first)
+        assertEquals(1, reliabilityScreens("samsung").size)
+        assertTrue(reliabilityScreens("Google").isEmpty())
+        assertEquals("https://dontkillmyapp.com/realme", dontKillMyAppUrl("realme"))
+        assertEquals("https://dontkillmyapp.com/xiaomi", dontKillMyAppUrl("POCO"))
+        assertEquals("https://dontkillmyapp.com/", dontKillMyAppUrl("Pixel"))
     }
 }
