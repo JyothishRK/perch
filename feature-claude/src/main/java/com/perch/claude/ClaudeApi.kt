@@ -28,7 +28,7 @@ internal class ClaudeApi(
     private val userAgent: () -> String,
 ) {
     @Inject constructor(@ApplicationContext context: Context) : this(
-        OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).build(),
+        claudeHttpClient(),
         "https://claude.ai".toHttpUrl(),
         { runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault(FALLBACK_UA) },
     )
@@ -65,6 +65,16 @@ internal class ClaudeApi(
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36"
     }
 }
+
+/**
+ * Redirects are never followed: the hand-set sessionKey Cookie header would go to wherever a 3xx
+ * points. A 3xx is classified as UNAVAILABLE instead.
+ */
+internal fun claudeHttpClient(): OkHttpClient = OkHttpClient.Builder()
+    .callTimeout(20, TimeUnit.SECONDS)
+    .followRedirects(false)
+    .followSslRedirects(false)
+    .build()
 
 /** Pure mapping of an HTTP response to a result; unit-tested. */
 internal fun classify(code: Int, contentType: String?, cfMitigated: Boolean, body: String): ApiResult {
