@@ -26,3 +26,11 @@ class RingTest {
 
     @Test fun threeRingsFlatten() = assertEquals(3, wake.mergedWith(tea.mergedWith(wake.copy(label = "Gym"))).rings.size)
 }
+
+class TickTest {
+    @Test fun waitsUntilTheShownSecondChanges() {
+        assertEquals(1000, nextSecondDelay(25 * 60_000L)) // "25:00" until 24:59.000
+        assertEquals(1, nextSecondDelay(59_001)) // "01:00" -> "00:59" in 1 ms
+        assertEquals(500, nextSecondDelay(1_500))
+    }
+}

@@ -1,6 +1,8 @@
 package com.perch.timer
 
 import androidx.lifecycle.ViewModel
+import com.perch.core.pages.Page
+import com.perch.core.pages.PageVisibility
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
@@ -10,7 +12,13 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
-class TimerViewModel @Inject constructor(dao: TimerDao, private val scheduler: AlarmScheduler) : ViewModel() {
+class TimerViewModel @Inject constructor(
+    dao: TimerDao,
+    private val scheduler: AlarmScheduler,
+    pages: PageVisibility,
+) : ViewModel() {
+    /** C19: the pager keeps neighbours composed, so the countdown only ticks while this page is on screen. */
+    val visible: StateFlow<Boolean> = pages.isVisible(Page.TIMER).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
     val alarms: StateFlow<List<AlarmEntity>> =
         dao.observeAlarms().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val timer: StateFlow<TimerEntity?> =

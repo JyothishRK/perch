@@ -23,6 +23,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -77,7 +79,10 @@ import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.perch.core.ui.NumeralStyle
 import com.perch.core.ui.PageScaffold
@@ -98,6 +103,8 @@ fun TimerPage(onOpenSettings: (() -> Unit)? = null, vm: TimerViewModel = hiltVie
     val alarms by vm.alarms.collectAsStateWithLifecycle()
     val timer by vm.timer.collectAsStateWithLifecycle()
     val ringing by RingService.current.collectAsStateWithLifecycle()
+    val visible by vm.visible.collectAsStateWithLifecycle()
+    val started = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.STARTED)
 
     // Permissions: re-checked on every resume (the user may come back from Settings).
     var missing by remember { mutableStateOf(missingPermissions(context)) }
@@ -174,6 +181,7 @@ fun TimerPage(onOpenSettings: (() -> Unit)? = null, vm: TimerViewModel = hiltVie
             Row(Modifier.weight(1f)) {
                 TimerPane(
                     timer = timer,
+                    ticking = visible && started,
                     onQuick = { label, minutes -> askPermissions(); vm.startTimer(label, minutes) },
                     onCustom = { customTimer = true },
                     onStartPause = {
@@ -263,6 +271,7 @@ private fun Notice(text: String, modifier: Modifier, actions: @Composable () -> 
 @Composable
 private fun TimerPane(
     timer: TimerEntity?,
+    ticking: Boolean,
     onQuick: (String, Int) -> Unit,
     onCustom: () -> Unit,
     onStartPause: () -> Unit,
@@ -271,11 +280,13 @@ private fun TimerPane(
 ) {
     val running = timer?.endAt != null
     val total = timer?.totalMs ?: DEFAULT_MINUTES * 60_000L
-    // Always derived from the stored end time; the loop only refreshes the display.
-    val remaining by produceState(timer?.remainingAt(System.currentTimeMillis()) ?: total, timer) {
-        while (timer?.endAt != null) {
-            value = timer.remainingAt(System.currentTimeMillis())
-            delay(200)
+    // Always derived from the stored end time; the loop only refreshes the display, once per shown second (C19).
+    val remaining by produceState(timer?.remainingAt(System.currentTimeMillis()) ?: total, timer, ticking) {
+        while (ticking && timer?.endAt != null) {
+            val r = timer.remainingAt(System.currentTimeMillis())
+            value = r
+            if (r <= 0) break
+            delay(nextSecondDelay(r))
         }
         value = timer?.remainingAt(System.currentTimeMillis()) ?: total
     }
@@ -284,56 +295,74 @@ private fun TimerPane(
     val progress = colors.primary
     val track = colors.surface
 
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            CircleButton("Cancel", colors.surface, colors.onBackground, enabled = timer != null, onClick = onCancel)
-            Box(Modifier.size(200.dp), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.fillMaxSize()) {
-                    val stroke = 6.dp.toPx()
-                    inset(stroke / 2) {
-                        drawArc(track, 0f, 360f, useCenter = false, style = Stroke(stroke))
-                        drawArc(progress, -90f, 360f * fraction, useCenter = false, style = Stroke(stroke, cap = StrokeCap.Round))
+    // C9: the ring takes what the pane has left beside the two 72 dp buttons (and above the pills).
+    BoxWithConstraints(modifier) {
+        val pills = if (timer == null) 120.dp else 0.dp // up to two rows of 48 dp pills
+        // 176 dp = two 72 dp circle buttons plus two 16 dp gaps
+        val ringSize = minOf(maxWidth - 176.dp, maxHeight - pills - 16.dp).coerceIn(120.dp, 320.dp)
+        val scale = ringSize / 200.dp
+        Column(
+            Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                CircleButton("Cancel", colors.surface, colors.onBackground, enabled = timer != null, onClick = onCancel)
+                Box(Modifier.size(ringSize), contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        val stroke = 6.dp.toPx()
+                        inset(stroke / 2) {
+                            drawArc(track, 0f, 360f, useCenter = false, style = Stroke(stroke))
+                            drawArc(progress, -90f, 360f * fraction, useCenter = false, style = Stroke(stroke, cap = StrokeCap.Round))
+                        }
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            timer?.label ?: DEFAULT_LABEL,
+                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp),
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                        val big = remaining >= 3_600_000
+                        Text(
+                            formatDuration(remaining),
+                            style = NumeralStyle.copy(
+                                fontSize = (if (big) 56 else 72).sp * scale,
+                                lineHeight = (if (big) 64 else 80).sp * scale,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = when {
+                                running -> colors.primary
+                                timer != null -> colors.onSurfaceVariant
+                                else -> colors.onBackground
+                            },
+                            maxLines = 1,
+                        )
+                        Text("of ${formatDuration(total)}", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
                     }
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        timer?.label ?: DEFAULT_LABEL,
-                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp),
-                        color = colors.onSurfaceVariant,
-                        maxLines = 1,
-                    )
-                    val big = remaining >= 3_600_000
-                    Text(
-                        formatDuration(remaining),
-                        style = NumeralStyle.copy(
-                            fontSize = if (big) 56.sp else 72.sp,
-                            lineHeight = if (big) 64.sp else 80.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = when {
-                            running -> colors.primary
-                            timer != null -> colors.onSurfaceVariant
-                            else -> colors.onBackground
-                        },
-                    )
-                    Text("of ${formatDuration(total)}", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+                when {
+                    running -> CircleButton("Pause", colors.tertiary.copy(alpha = 0.2f), colors.tertiary, onClick = onStartPause)
+                    else -> CircleButton(if (timer != null) "Resume" else "Start", colors.primary.copy(alpha = 0.2f), colors.primary, onClick = onStartPause)
                 }
             }
-            when {
-                running -> CircleButton("Pause", colors.tertiary.copy(alpha = 0.2f), colors.tertiary, onClick = onStartPause)
-                else -> CircleButton(if (timer != null) "Resume" else "Start", colors.primary.copy(alpha = 0.2f), colors.primary, onClick = onStartPause)
-            }
-        }
-        if (timer == null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill("5 min") { onQuick("Timer", 5) }
-                Pill("25 Focus") { onQuick(DEFAULT_LABEL, 25) }
-                Pill("50 min") { onQuick("Timer", 50) }
-                Pill("Custom", onClick = onCustom)
+            if (timer == null) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Pill("5 min") { onQuick("Timer", 5) }
+                    Pill("25 Focus") { onQuick(DEFAULT_LABEL, 25) }
+                    Pill("50 min") { onQuick("Timer", 50) }
+                    Pill("Custom", onClick = onCustom)
+                }
             }
         }
     }
 }
+
+/** Ms until [remainingMs] crosses the next whole second, which is when [formatDuration] (rounding up) changes. */
+internal fun nextSecondDelay(remainingMs: Long): Long = (remainingMs - 1) % 1000 + 1
 
 @Composable
 private fun CircleButton(text: String, container: Color, content: Color, enabled: Boolean = true, onClick: () -> Unit) {
