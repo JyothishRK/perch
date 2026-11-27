@@ -67,7 +67,10 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
         class Failed(val message: String) : Auth
     }
 
-    private class ImportError(message: String) : Exception(message)
+    private class ImportError(message: String, val code: Int? = null) : Exception(message)
+
+    /** A download link was refused (403): picker baseUrls expire after about 60 min. */
+    private class LinkExpired : Exception()
 
     internal val dir = File(app.filesDir, "gphotos")
     private val client = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
@@ -138,11 +141,19 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
 
             status("Getting the list of picked photos…")
             val todo = itemsToDownload(listPicked(session.id), have.map { it.id }.toSet())
+            var urls = todo.associate { it.id to it.baseUrl.orEmpty() }
             dir.mkdirs()
             todo.forEachIndexed { i, item ->
                 currentCoroutineContext().ensureActive()
                 status("Downloading ${i + 1} of ${todo.size}")
-                if (download(item)) {
+                val ok = try {
+                    download(item.id, urls[item.id])
+                } catch (e: LinkExpired) {
+                    // Links expire after about an hour: list the session again for fresh ones, then retry this photo once.
+                    urls = listPicked(session.id).associate { it.id to it.baseUrl.orEmpty() }
+                    try { download(item.id, urls[item.id]) } catch (e: LinkExpired) { throw ImportError(LINKS_REFUSED) }
+                }
+                if (ok) {
                     have += GPhoto(item.id, item.createTime, item.filename)
                     added++
                     if (added % 20 == 0) { writeIndex(dir, have); refreshLibrary() }
@@ -197,13 +208,15 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
     }
 
     /** False for a per-item failure (skipped); throws for auth/network problems that stop the import. */
-    private suspend fun download(item: PickedItem): Boolean {
-        val target = File(dir, "${safeId(item.id)}.jpg")
+    private suspend fun download(id: String, baseUrl: String?): Boolean {
+        val target = File(dir, "${safeId(id)}.jpg")
         if (target.exists()) return true
-        send { t -> Request.Builder().url("${item.baseUrl}=w2048-h2048").header("Authorization", "Bearer $t").build() }.use { r ->
-            if (r.code == 401 || r.code == 403) throw ImportError(httpMessage(r.code))
+        if (baseUrl.isNullOrEmpty()) return false
+        send { t -> Request.Builder().url("$baseUrl=w2048-h2048").header("Authorization", "Bearer $t").build() }.use { r ->
+            if (r.code == 401) throw ImportError(httpMessage(r.code))
+            if (r.code == 403) throw LinkExpired() // not the Cloud-setup 403: session calls already worked
             if (!r.isSuccessful) { PerchLog.w(TAG, "download HTTP ${r.code}"); return false }
-            val tmp = File(dir, "${safeId(item.id)}.part")
+            val tmp = File(dir, "${safeId(id)}.part")
             try {
                 val out = try { tmp.outputStream() } catch (e: IOException) { throw ImportError(STORAGE_FULL) }
                 out.use {
@@ -226,7 +239,7 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
         send { t -> Request.Builder().url(url).header("Authorization", "Bearer $t").method(method, body).build() }.use { r ->
             if (!r.isSuccessful) {
                 PerchLog.w(TAG, "$method ${url.substringBefore('?').substringAfter(API)} HTTP ${r.code}")
-                throw ImportError(httpMessage(r.code))
+                throw ImportError(httpMessage(r.code), r.code)
             }
             return r.body.string()
         }
@@ -322,6 +335,7 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
         private const val DEFAULT_POLL_MS = 5_000L
         private const val DEFAULT_TIMEOUT_MS = 30 * 60_000L
         private const val TOKEN_REUSE_MS = 10 * 60_000L
+        private const val LINKS_REFUSED = "Google Photos stopped sharing the picked photos. Tap Add photos to pick them again."
         private const val STORAGE_FULL = "Phone storage is full. Free up space, then tap Add photos to continue."
         private val JSON = "application/json".toMediaType()
 
