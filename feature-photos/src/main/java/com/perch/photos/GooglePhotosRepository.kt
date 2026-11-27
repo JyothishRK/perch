@@ -328,7 +328,7 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
     }
 
     private fun httpMessage(code: Int) = when (code) {
-        401 -> "Google sign-in expired. Tap Add photos again."
+        401 -> SIGN_IN_EXPIRED
         403 -> "Google refused access (403). In Google Cloud, check that the Photos Picker API is enabled and that your " +
             "Google account is listed as a test user on the OAuth consent screen."
         429 -> "Google Photos is rate limiting. Try again in a few minutes."
@@ -345,7 +345,7 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
         } catch (e: Exception) {
             throw ImportError(authMessage(e))
         }
-        if (r.hasResolution()) throw ImportError("Google needs you to sign in again. Tap Add photos.")
+        if (r.hasResolution()) throw ImportError(SIGN_IN_EXPIRED)
         remember(r)
         return token ?: throw ImportError("Google didn't return an access token.")
     }
@@ -391,6 +391,8 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
         private const val TOKEN_REUSE_MS = 10 * 60_000L
         private const val PICKER_CLOSED = "The Google Photos picker was closed or expired. Tap Add photos to try again."
         private const val LINKS_REFUSED = "Google Photos stopped sharing the picked photos. Tap Add photos to pick them again."
+        /** One message for every flavour of lapsed consent (Testing-mode consent screens lapse after 7 days). */
+        private const val SIGN_IN_EXPIRED = "Google sign-in expired. Tap Add photos to sign in again."
         private const val MAX_PX = 1920 // a phone screen; owner decision Q10
         private const val MIN_FREE_BYTES = 500L * 1024 * 1024
         private const val LOW_SPACE = "Less than 500 MB is free on this phone, so Perch stopped downloading. Free up space, then tap Add photos."
@@ -401,6 +403,7 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
             CommonStatusCodes.DEVELOPER_ERROR ->
                 "Google sign-in isn't set up for this app. In Google Cloud, create an OAuth client of type Android " +
                     "for package com.perch.app with this app's SHA-1, and enable the Photos Picker API."
+            CommonStatusCodes.SIGN_IN_REQUIRED -> SIGN_IN_EXPIRED
             CommonStatusCodes.NETWORK_ERROR -> "No network connection to Google."
             CommonStatusCodes.CANCELED -> "Google sign-in was cancelled."
             null -> "Google sign-in failed (${e.javaClass.simpleName})."
