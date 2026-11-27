@@ -1,16 +1,10 @@
 package com.perch.timer
 
 import android.Manifest
-import android.annotation.SuppressLint
-import android.app.AlarmManager
-import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
-import android.media.AudioManager
 import android.os.Build
-import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -78,9 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -97,7 +89,6 @@ import com.perch.core.time.rememberIs24Hour
 import com.perch.core.time.rememberTimeFormatter
 import kotlinx.coroutines.delay
 import java.text.DateFormatSymbols
-import kotlin.math.roundToInt
 
 private const val DEFAULT_LABEL = "Focus"
 private const val DEFAULT_MINUTES = 25
@@ -121,10 +112,12 @@ fun TimerPage(onOpenSettings: (() -> Unit)? = null, vm: TimerViewModel = hiltVie
 
     // Permissions: re-checked on every resume (the user may come back from Settings).
     var missing by remember { mutableStateOf(missingPermissions(context)) }
-    var reliabilityHint by remember { mutableStateOf(reliabilityHintText(context)) }
+    fun oemPending() = isAggressiveOem() && !isOemStepConfirmed(context)
+    var reliabilityHint by remember { mutableStateOf(oemPending()) }
+    var showSetupPrompt by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
         missing = missingPermissions(context)
-        reliabilityHint = reliabilityHintText(context)
+        reliabilityHint = oemPending()
         onPauseOrDispose {}
     }
     var askedNotifications by rememberSaveable { mutableStateOf(false) }
@@ -186,14 +179,15 @@ fun TimerPage(onOpenSettings: (() -> Unit)? = null, vm: TimerViewModel = hiltVie
                         missing = missingPermissions(context)
                     }) { Text(firstMissing.action) }
                 }
-            } else if (hint != null) {
-                Notice(hint, notice) {
+            } else if (hint) {
+                // C1: this maker's auto-launch switch can't be read, so ask until the user confirms it in Settings or dismisses.
+                Notice("This phone can stop Perch in the background. Allow auto launch so alarms ring.", notice) {
                     TextButton(onClick = {
-                        onOpenSettings?.invoke() ?: context.openSettings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                    }) { Text("Open") }
+                        onOpenSettings?.invoke() ?: context.openSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()))
+                    }) { Text("Set up") }
                     TextButton(onClick = {
-                        dismissReliabilityHint(context)
-                        reliabilityHint = null
+                        setOemStepConfirmed(context, true)
+                        reliabilityHint = false
                     }) { Text("Dismiss") }
                 }
             }
@@ -239,6 +233,7 @@ fun TimerPage(onOpenSettings: (() -> Unit)? = null, vm: TimerViewModel = hiltVie
                 askPermissions()
                 vm.saveAlarm(it)
                 confirm(it)
+                if (takeSetupPrompt(context)) showSetupPrompt = true
                 addingAlarm = false
                 editing = null
             },
@@ -262,7 +257,21 @@ fun TimerPage(onOpenSettings: (() -> Unit)? = null, vm: TimerViewModel = hiltVie
             onCancel = { customTimer = false },
         )
     }
-    if (showFullScreenPrompt) {
+    if (showSetupPrompt) {
+        val items = missingPermissions(context).map { it.label } + if (oemPending()) listOf("Auto launch") else emptyList()
+        AlertDialog(
+            onDismissRequest = { showSetupPrompt = false },
+            title = { Text("Make sure your alarms ring") },
+            text = { Text("Perch needs a few phone settings to ring on time, even after a restart. Still to do: ${items.joinToString(", ")}.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showSetupPrompt = false
+                    onOpenSettings?.invoke() ?: missingPermissions(context).firstOrNull()?.fix(context)
+                }) { Text("Set up") }
+            },
+            dismissButton = { TextButton(onClick = { showSetupPrompt = false }) { Text("Later") } },
+        )
+    } else if (showFullScreenPrompt) {
         AlertDialog(
             onDismissRequest = { showFullScreenPrompt = false },
             title = { Text("Allow full-screen alarms") },
@@ -518,84 +527,6 @@ private fun Modifier.consumeDown() = pointerInput(Unit) {
     awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume() }
 }
 
-/** Most serious first: the page shows one at a time. */
-private enum class Missing(val message: String, val action: String = "Fix") {
-    EXACT_ALARMS("Exact alarms are off: alarms and timers won't ring."), // C7
-    ALARM_VOLUME("Alarm volume is off: alarms will only vibrate.", "Turn up"), // C2
-    NOTIFICATIONS("Notifications are off: alarms can't show Stop / Snooze."),
-    RING_CHANNEL("Ringing-alarm notifications are blocked or turned down: the ringing screen may not show."), // C20
-    FULL_SCREEN("Full-screen alarms are off: alarms only show as a notification."),
-    ;
-
-    @SuppressLint("InlinedApi") // each entry is only listed on the SDK that has its screen
-    fun fix(context: Context) {
-        when (this) {
-            NOTIFICATIONS -> context.openSettings(appNotificationSettings(context))
-            FULL_SCREEN -> context.openSettings(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, "package:${context.packageName}".toUri()))
-            EXACT_ALARMS -> context.openSettings(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, "package:${context.packageName}".toUri()))
-            RING_CHANNEL -> context.openSettings(
-                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                    .putExtra(Settings.EXTRA_CHANNEL_ID, mutedRingChannel(context) ?: RingService.CHANNEL_RING),
-            )
-            ALARM_VOLUME -> {
-                // Q6: warn and offer this; ringing never changes the volume by itself.
-                val audio = context.getSystemService(AudioManager::class.java)
-                val target = (audio.getStreamMaxVolume(AudioManager.STREAM_ALARM) * 0.7f).roundToInt().coerceAtLeast(1)
-                runCatching { audio.setStreamVolume(AudioManager.STREAM_ALARM, target, AudioManager.FLAG_SHOW_UI) }
-                    .onFailure { context.openSettings(Intent(Settings.ACTION_SOUND_SETTINGS)) } // e.g. blocked by Do Not Disturb
-            }
-        }
-    }
-}
-
-private fun appNotificationSettings(context: Context) =
-    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-
-/** C20: a ring channel the user blocked or lowered below heads-up, or null. Channels not created yet are fine. */
-private fun mutedRingChannel(context: Context): String? {
-    val nm = context.getSystemService(NotificationManager::class.java)
-    return listOf(RingService.CHANNEL_RING, RingService.CHANNEL_FALLBACK).firstOrNull { id ->
-        nm.getNotificationChannel(id)?.let { it.importance < NotificationManager.IMPORTANCE_HIGH } == true
-    }
-}
-
-private fun missingPermissions(context: Context): List<Missing> = buildList {
-    if (Build.VERSION.SDK_INT >= 31 && !context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()) {
-        add(Missing.EXACT_ALARMS)
-    }
-    if (context.getSystemService(AudioManager::class.java).getStreamVolume(AudioManager.STREAM_ALARM) == 0) add(Missing.ALARM_VOLUME)
-    if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
-        add(Missing.NOTIFICATIONS)
-    } else if (mutedRingChannel(context) != null) {
-        add(Missing.RING_CHANNEL)
-    }
-    if (Build.VERSION.SDK_INT >= 34 && !context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()) {
-        add(Missing.FULL_SCREEN)
-    }
-}
-
-private const val PREFS = "timer_page"
-private const val KEY_RELIABILITY_DISMISSED = "reliability_hint_dismissed"
-
-/** Makers known to stop background apps (dontkillmyapp.com); the Settings card has their screens. */
-internal fun isAggressiveOem(manufacturer: String): Boolean =
-    manufacturer.trim().lowercase() in setOf("realme", "oppo", "oneplus", "xiaomi", "redmi", "poco", "samsung", "huawei", "honor", "vivo")
-
-/** C1: points to Settings > Keep alarms reliable until dismissed, on a known killer OEM or while battery-optimised. */
-private fun reliabilityHintText(context: Context): String? {
-    if (context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_RELIABILITY_DISMISSED, false)) return null
-    val optimised = !context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
-    return when {
-        isAggressiveOem(Build.MANUFACTURER) -> "This phone may stop Perch in the background. See Settings › Keep alarms reliable."
-        optimised -> "Battery optimisation can hold Perch back. See Settings › Keep alarms reliable."
-        else -> null
-    }
-}
-
-private fun dismissReliabilityHint(context: Context) =
-    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean(KEY_RELIABILITY_DISMISSED, true) }
-
 /** Rounds up so the display reads 25:00 at start and 00:01 in the last second. */
 internal fun formatDuration(ms: Long): String {
     val s = (ms + 999) / 1000
@@ -603,12 +534,6 @@ internal fun formatDuration(ms: Long): String {
 }
 
 /** Some OEMs lack the specific settings screens; fall back to the app's details page. */
-private fun Context.openSettings(intent: Intent) {
-    runCatching { startActivity(intent) }.onFailure {
-        runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))) }
-    }
-}
-
 /** C18: "Alarm in 7 h 23 min", "Alarm in 5 min", rounded up to the minute. */
 internal fun untilText(from: java.time.ZonedDateTime, to: java.time.ZonedDateTime): String {
     val min = (java.time.Duration.between(from, to).seconds + 59) / 60

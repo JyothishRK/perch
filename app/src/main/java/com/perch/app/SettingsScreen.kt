@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.net.toUri
-import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -12,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,7 +42,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -54,7 +53,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -62,8 +60,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.perch.app.settings.SettingsState
 import com.perch.app.settings.SettingsViewModel
@@ -78,6 +75,11 @@ import com.perch.core.ui.alarmSoundTitle
 import com.perch.core.ui.perchSwitchColors
 import com.perch.core.ui.rememberAlarmSoundPicker
 import com.perch.photos.PhotoSettingsSection
+import com.perch.timer.Missing
+import com.perch.timer.isAggressiveOem
+import com.perch.timer.isOemStepConfirmed
+import com.perch.timer.missingPermissions
+import com.perch.timer.setOemStepConfirmed
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalTime
@@ -114,7 +116,6 @@ fun SettingsScreen(scrollToReliability: Boolean = false, onClose: () -> Unit) {
             val reliability = remember { BringIntoViewRequester() }
             Box(Modifier.bringIntoViewRequester(reliability)) { ReliabilitySection() }
             LaunchedEffect(scrollToReliability) { if (scrollToReliability) reliability.bringIntoView() }
-            BatterySection()
             LogsSection()
             AboutSection()
         }
@@ -251,46 +252,6 @@ private fun TimeDialog(
 }
 
 @Composable
-private fun BatterySection() {
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val powerManager = remember { context.getSystemService(PowerManager::class.java) }
-    var exempt by remember { mutableStateOf(powerManager.isIgnoringBatteryOptimizations(context.packageName)) }
-
-    // Re-check on every resume, so the status updates after the system dialog returns.
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                exempt = powerManager.isIgnoringBatteryOptimizations(context.packageName)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    SettingsSection("Battery") {
-        Text(
-            if (exempt) {
-                "Unrestricted. Battery optimisation will not delay alarms or photos."
-            } else {
-                "Battery optimisation may delay alarms and the photo frame in the background."
-            },
-            style = MaterialTheme.typography.bodyLarge,
-        )
-        if (!exempt) {
-            Button(onClick = {
-                startFirst(
-                    context,
-                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:${context.packageName}".toUri()),
-                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
-                    appDetailsIntent(context),
-                )
-            }) { Text("Allow unrestricted battery") }
-        }
-    }
-}
-
-@Composable
 private fun AboutSection() {
     val context = LocalContext.current
     val version = remember {
@@ -299,42 +260,93 @@ private fun AboutSection() {
     SettingsSection("About") { SettingRow("Version", version, onClick = null) }
 }
 
-/** C1: OEM background killers (ColorOS, MIUI, One UI) can stop alarms after a reboot or a swipe-away. */
+/**
+ * C1: everything that can stop an alarm, each with a live status and a button to the right screen.
+ * Android can't report a maker's auto-launch switch (realme, Xiaomi...), so the user confirms that one.
+ */
 @Composable
 private fun ReliabilitySection() {
     val context = LocalContext.current
     val maker = Build.MANUFACTURER
     val screens = remember(maker) { reliabilityScreens(maker) }
+    val oem = remember(maker) { isAggressiveOem(maker) }
+    var missing by remember { mutableStateOf(missingPermissions(context)) }
+    var oemConfirmed by remember { mutableStateOf(isOemStepConfirmed(context)) }
+    LifecycleResumeEffect(Unit) {
+        missing = missingPermissions(context)
+        oemConfirmed = isOemStepConfirmed(context)
+        onPauseOrDispose {}
+    }
+    val allSet = missing.isEmpty() && (!oem || oemConfirmed)
+
     SettingsSection("Keep alarms reliable") {
         Text(
-            if (screens.isEmpty()) {
-                "Some phones stop apps in the background, which can keep alarms from ringing. Check that Perch can run without battery limits."
-            } else {
-                "Your phone may stop Perch in the background, so alarms might not ring after a restart. Allow these for Perch:"
-            },
+            if (allSet) "All set. Alarms should ring on time, even after a restart." else "Perch needs these to ring on time, even after a restart:",
             style = MaterialTheme.typography.bodyLarge,
         )
-        if (isColorOs(maker)) {
+        Missing.entries.forEach { m ->
+            val ok = m !in missing
+            StatusRow(m.label, ok, if (ok) "On" else m.action) { m.fix(context) }
+        }
+        if (oem) {
+            StatusRow(
+                "Auto launch and background activity",
+                oemConfirmed,
+                if (oemConfirmed) "Turned on" else "Phone maker setting, check below",
+                onFix = null,
+            )
             Text(
-                // realme UI blocks other apps from its auto-launch screen, so these buttons often land on App info.
-                "If a button opens App info, tap Battery usage and turn on Allow auto launch and Allow background activity. " +
-                    "Also lock Perch in Recent apps; swiping it away stops its alarms on this phone.",
+                if (isColorOs(maker)) {
+                    // realme UI blocks other apps from its auto-launch screen, so these buttons often land on App info.
+                    "Open App info › Battery usage, then turn on Allow auto launch and Allow background activity. " +
+                        "Also lock Perch in Recent apps; swiping it away can stop its alarms."
+                } else {
+                    "Your phone maker adds its own switch that can stop Perch in the background. Allow Perch to start automatically and run in the background."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            screens.forEach { screen ->
-                OutlinedButton(onClick = {
-                    val vendorIntents = screen.components.map { (pkg, cls) -> Intent().setClassName(pkg, cls) }
-                    startFirst(context, *vendorIntents.toTypedArray(), appDetailsIntent(context))
-                }) { Text(screen.label) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // realme UI blocks these vendor screens for other apps, so its buttons would all land on App info.
+                if (!isColorOs(maker)) screens.forEach { screen ->
+                    OutlinedButton(onClick = {
+                        val vendorIntents = screen.components.map { (pkg, cls) -> Intent().setClassName(pkg, cls) }
+                        startFirst(context, *vendorIntents.toTypedArray(), appDetailsIntent(context))
+                    }) { Text(screen.label) }
+                }
+                OutlinedButton(onClick = { startFirst(context, appDetailsIntent(context)) }) { Text("Open App info") }
+                if (oemConfirmed) {
+                    TextButton(onClick = { setOemStepConfirmed(context, false); oemConfirmed = false }) { Text("Not done yet") }
+                } else {
+                    Button(onClick = { setOemStepConfirmed(context, true); oemConfirmed = true }) { Text("I've turned these on") }
+                }
             }
-            OutlinedButton(onClick = { startFirst(context, appDetailsIntent(context)) }) { Text("App info") }
+            TextButton(onClick = {
+                startFirst(context, Intent(Intent.ACTION_VIEW, dontKillMyAppUrl(maker).toUri()))
+            }) { Text("More help for your phone (dontkillmyapp.com)") }
         }
-        TextButton(onClick = {
-            startFirst(context, Intent(Intent.ACTION_VIEW, dontKillMyAppUrl(maker).toUri()))
-        }) { Text("More help for your phone (dontkillmyapp.com)") }
+    }
+}
+
+/** One check: a mark, its name, and either its state or a button that fixes it. */
+@Composable
+private fun StatusRow(label: String, ok: Boolean, trailing: String, onFix: (() -> Unit)?) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            if (ok) "✓" else "!",
+            style = MaterialTheme.typography.titleMedium,
+            color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+            modifier = Modifier.width(28.dp).semantics { contentDescription = if (ok) "Done" else "Needs attention" },
+        )
+        Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        if (!ok && onFix != null) {
+            OutlinedButton(onClick = onFix) { Text(trailing) }
+        } else {
+            Text(trailing, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
