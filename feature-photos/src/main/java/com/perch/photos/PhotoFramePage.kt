@@ -42,6 +42,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import coil3.request.SuccessResult
 import com.perch.core.ui.NumeralStyle
 import com.perch.core.ui.PageScaffold
 import com.perch.core.time.rememberTimeFormatter
@@ -70,11 +71,12 @@ fun PhotoFramePage(vm: PhotoViewModel = hiltViewModel(), onLongPress: (() -> Uni
 private fun Frame(photo: Photo, vm: PhotoViewModel, onLongPress: (() -> Unit)?) {
     val context = LocalContext.current
     val loader = remember { photoImageLoader(context) }
-    // Preload the next photo before swapping so the cross-fade never shows a blank frame.
+    // Preload the next photo with the exact request AsyncImage uses (memory-cache hit), so the cross-fade never
+    // starts blank; a photo that won't decode is skipped rather than shown as black.
     var shown by remember { mutableStateOf<Photo?>(null) }
     LaunchedEffect(photo) {
-        runCatching { loader.execute(photoRequest(context, photo)) }
-        shown = photo
+        if (loader.execute(photoRequest(context, photo)) is SuccessResult) { vm.onShown(); shown = photo }
+        else if (!vm.onBroken()) shown = photo
     }
     var overlay by remember { mutableStateOf(true) }
     var drag by remember { mutableStateOf(0f) }
@@ -91,7 +93,7 @@ private fun Frame(photo: Photo, vm: PhotoViewModel, onLongPress: (() -> Unit)?) 
             },
     ) {
         Crossfade(shown, animationSpec = tween(1000), label = "photo") { p ->
-            if (p != null) AsyncImage(model = p.uri, contentDescription = null, imageLoader = loader, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            if (p != null) AsyncImage(model = remember(p) { photoRequest(context, p) }, contentDescription = null, imageLoader = loader, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
         if (overlay) {
             val caption = listOfNotNull(photo.album.ifEmpty { null }, photo.dateTaken?.let(::formatDate), photo.place).joinToString(" · ")

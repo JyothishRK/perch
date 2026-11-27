@@ -111,6 +111,11 @@ class PhotoViewModel @Inject constructor(
 
     private fun show(i: Int?) { i?.let { _state.value = PhotoUiState.Showing(photos[it]) } }
 
+    private var broken = 0
+    fun onShown() { broken = 0 }
+    /** Skips a photo that won't load; false once a whole round failed, so the caller stops skipping. */
+    fun onBroken(): Boolean = (++broken < photos.size).also { if (it) next() }
+
     fun next() { rotation?.let { show(it.next()); tick.value++ } }
     fun previous() { rotation?.let { show(it.previous()); tick.value++ } }
     fun refresh() { reload.value++ }
