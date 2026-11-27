@@ -95,6 +95,7 @@ class RingService : Service() {
                 _current.value?.rings?.filter { it.snooze && !it.isTimer }?.forEach(timerDeps().scheduler()::snooze)
                 stop()
             }
+            ACTION_REPOST -> repost()
             ACTION_PLUS_MINUTE -> {
                 _current.value?.rings?.firstOrNull { it.isTimer }?.let { timerDeps().scheduler().addMinute(it.label) }
                 stop()
@@ -184,6 +185,21 @@ class RingService : Service() {
         PerchLog.e(TAG, "no playable alarm sound; vibration and notification only")
     }
 
+    /**
+     * C6: on 14+ the user can swipe the service notification away while the alarm keeps ringing, leaving no
+     * Stop. Put it back, without the full-screen intent so an OEM that clears it on FSI can't loop.
+     */
+    @SuppressLint("MissingPermission") // without the permission there was no notification to dismiss
+    private fun repost() {
+        val ring = _current.value
+        if (ring == null || fallbackActive) {
+            if (ring == null) stop()
+            return
+        }
+        runCatching { NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, notification(this, ring, CHANNEL_RING, fullScreen = false)) }
+            .onFailure { PerchLog.e(TAG, "re-posting the ring notification failed", it) }
+    }
+
     private fun releasePlayback() {
         autoStop?.cancel()
         playJob?.cancel()
@@ -212,6 +228,7 @@ class RingService : Service() {
         private const val ACTION_START = "com.perch.timer.RING_START"
         private const val ACTION_STOP = "com.perch.timer.RING_STOP"
         private const val ACTION_SNOOZE = "com.perch.timer.RING_SNOOZE"
+        private const val ACTION_REPOST = "com.perch.timer.RING_REPOST"
         private const val ACTION_PLUS_MINUTE = "com.perch.timer.RING_PLUS_MINUTE"
         private const val CHANNEL_RING = "alarm_ring"
         private const val CHANNEL_FALLBACK = "alarm_ring_fallback"
@@ -280,7 +297,7 @@ class RingService : Service() {
             )
         }
 
-        private fun notification(context: Context, ring: Ring, channel: String): Notification {
+        private fun notification(context: Context, ring: Ring, channel: String, fullScreen: Boolean = true): Notification {
             val open = PendingIntent.getActivity(
                 context, 0,
                 Intent(context, RingingActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION),
@@ -298,11 +315,12 @@ class RingService : Service() {
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setOngoing(true)
-                .setFullScreenIntent(open, true)
+                .apply { if (fullScreen) setFullScreenIntent(open, true) }
                 .setContentIntent(open)
                 // Only the fallback ring may be stopped by dismissing it. Some OEMs (seen on realme) clear the
-                // service's notification when the full-screen activity shows, which must not silence the alarm.
-                .apply { if (channel == CHANNEL_FALLBACK) setDeleteIntent(action(ACTION_STOP, 3)) }
+                // service's notification when the full-screen activity shows, which must not silence the alarm;
+                // dismissing the service's one re-posts it (C6).
+                .setDeleteIntent(action(if (channel == CHANNEL_FALLBACK) ACTION_STOP else ACTION_REPOST, 3))
                 .setTimeoutAfter(AUTO_STOP_MS) // only matters for the fallback; the service removes its own
                 .apply { if (ring.canSnooze) addAction(0, "Snooze 5 min", action(ACTION_SNOOZE, 1)) }
                 .apply { if (ring.hasTimer) addAction(0, "+1 min", action(ACTION_PLUS_MINUTE, 4)) }
