@@ -107,8 +107,17 @@ private fun Message(
                 Text("Long-press to open Settings", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        NotAffiliated()
     }
 }
+
+/** Perch reads claude.ai's own web endpoints; it is not an Anthropic product. */
+@Composable
+internal fun NotAffiliated() {
+    Text(NOT_AFFILIATED, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+internal const val NOT_AFFILIATED = "Not affiliated with Anthropic."
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -137,6 +146,7 @@ private fun UsageView(s: ClaudeUiState.Shown, onTap: () -> Unit, onLongPress: ((
             if (s.stale) Tag("STALE", MaterialTheme.colorScheme.error)
             s.problem?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error) }
         }
+        NotAffiliated()
     }
 }
 

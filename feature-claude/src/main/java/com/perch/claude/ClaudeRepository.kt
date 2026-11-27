@@ -1,7 +1,9 @@
 package com.perch.claude
 
 import android.content.Context
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -14,6 +16,7 @@ import com.perch.core.settings.SettingsRepository
 import com.perch.core.time.ClockTicker
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,7 +39,11 @@ import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.claudeCache by preferencesDataStore("claude_usage_cache")
+// Only a cache: a corrupt file is dropped instead of crashing every read.
+private val Context.claudeCache by preferencesDataStore(
+    "claude_usage_cache",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 internal enum class ConnectResult { OK, INVALID, STORE_FAILED }
 
@@ -56,7 +63,10 @@ internal class ClaudeRepository @Inject internal constructor(
     private data class Mem(val hasKey: Boolean? = null, val cached: CachedUsage? = null, val error: FetchError? = null)
 
     private val cache = context.claudeCache
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default +
+            CoroutineExceptionHandler { _, e -> PerchLog.e(TAG, "background task failed: ${e.javaClass.simpleName}") }, // never log the key
+    )
     private val clock = System::currentTimeMillis
     private val schedule = FetchSchedule(clock)
     private val mutex = Mutex()
