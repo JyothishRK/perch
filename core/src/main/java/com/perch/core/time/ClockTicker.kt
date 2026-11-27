@@ -16,15 +16,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
+import java.util.TimeZone
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Current wall-clock time truncated to the minute. Emits on each minute boundary and
- * immediately on time / time-zone changes. Lives for the whole process.
+ * Current wall-clock time truncated to the minute. Emits on each minute boundary, immediately on
+ * time / time-zone changes, on screen-on and unlock, and whenever [refresh] is called.
+ * Lives for the whole process.
  */
 @Singleton
-class ClockTicker @Inject constructor(@ApplicationContext context: Context) {
+class ClockTicker @Inject constructor(@ApplicationContext private val context: Context) {
     private val _now = MutableStateFlow(currentMinute())
     val now: StateFlow<ZonedDateTime> = _now.asStateFlow()
 
@@ -33,9 +35,16 @@ class ClockTicker @Inject constructor(@ApplicationContext context: Context) {
             addAction(Intent.ACTION_TIME_TICK)
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            // The minute loop below pauses in deep sleep; these catch the wake-up right away.
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
         }
         val receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, i: Intent) { _now.value = currentMinute() }
+            override fun onReceive(c: Context, i: Intent) {
+                // java.time reads the cached JVM default; drop it so the new zone is picked up now.
+                if (i.action == Intent.ACTION_TIMEZONE_CHANGED) TimeZone.setDefault(null)
+                refresh()
+            }
         }
         // System broadcasts still reach NOT_EXPORTED receivers.
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -49,6 +58,11 @@ class ClockTicker @Inject constructor(@ApplicationContext context: Context) {
                 _now.value = currentMinute()
             }
         }
+    }
+
+    /** Re-reads the time. Call on activity start / resume. */
+    fun refresh() {
+        _now.value = currentMinute()
     }
 
     private fun currentMinute(): ZonedDateTime = ZonedDateTime.now().truncatedTo(ChronoUnit.MINUTES)
