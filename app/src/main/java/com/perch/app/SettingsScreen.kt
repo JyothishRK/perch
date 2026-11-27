@@ -48,6 +48,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -81,6 +82,7 @@ import com.perch.timer.isOemStepConfirmed
 import com.perch.timer.missingPermissions
 import com.perch.timer.setOemStepConfirmed
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalTime
 import kotlin.math.roundToInt
@@ -270,13 +272,23 @@ private fun ReliabilitySection() {
     val maker = Build.MANUFACTURER
     val screens = remember(maker) { reliabilityScreens(maker) }
     val oem = remember(maker) { isAggressiveOem(maker) }
-    var missing by remember { mutableStateOf(missingPermissions(context)) }
-    var oemConfirmed by remember { mutableStateOf(isOemStepConfirmed(context)) }
-    LifecycleResumeEffect(Unit) {
-        missing = missingPermissions(context)
-        oemConfirmed = isOemStepConfirmed(context)
-        onPauseOrDispose {}
+    // M7: the checks are binder calls and a SharedPreferences load, so they run on IO, never in composition.
+    var checks by remember { mutableStateOf<Pair<List<Missing>, Boolean>?>(null) }
+    val scope = rememberCoroutineScope()
+    val reload = {
+        scope.launch { checks = withContext(Dispatchers.IO) { missingPermissions(context) to isOemStepConfirmed(context) } }
     }
+    LifecycleResumeEffect(Unit) {
+        val job = reload()
+        onPauseOrDispose { job.cancel() }
+    }
+    val setOemConfirmed = { confirmed: Boolean ->
+        scope.launch {
+            withContext(Dispatchers.IO) { setOemStepConfirmed(context, confirmed) }
+            reload()
+        }
+    }
+    val (missing, oemConfirmed) = checks ?: return // first resume reloads within a frame or two
     val allSet = missing.isEmpty() && (!oem || oemConfirmed)
 
     SettingsSection("Keep alarms reliable") {
@@ -288,7 +300,7 @@ private fun ReliabilitySection() {
             val ok = m !in missing
             StatusRow(m.label, ok, if (ok) "On" else m.action) {
                 m.fix(context)
-                missing = missingPermissions(context) // Turn up changes the volume in place, with no resume
+                reload() // Turn up changes the volume in place, with no resume
             }
         }
         if (oem) {
@@ -319,9 +331,9 @@ private fun ReliabilitySection() {
                 }
                 OutlinedButton(onClick = { startFirst(context, appDetailsIntent(context)) }) { Text("Open App info") }
                 if (oemConfirmed) {
-                    TextButton(onClick = { setOemStepConfirmed(context, false); oemConfirmed = false }) { Text("Not done yet") }
+                    TextButton(onClick = { setOemConfirmed(false) }) { Text("Not done yet") }
                 } else {
-                    Button(onClick = { setOemStepConfirmed(context, true); oemConfirmed = true }) { Text("I've turned these on") }
+                    Button(onClick = { setOemConfirmed(true) }) { Text("I've turned these on") }
                 }
             }
             TextButton(onClick = {
