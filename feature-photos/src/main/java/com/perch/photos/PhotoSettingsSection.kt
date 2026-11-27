@@ -16,7 +16,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -74,17 +79,13 @@ fun PhotoSettingsSection(vm: PhotoSettingsViewModel = hiltViewModel()) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Photo frame", style = MaterialTheme.typography.titleMedium)
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(source == PhotoSource.LOCAL_FOLDER, { vm.setSource(PhotoSource.LOCAL_FOLDER) })
-            Text("Local folder")
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(source == PhotoSource.AMBIENT, { vm.setSource(PhotoSource.AMBIENT) })
-            Text("Google Photos")
+        Column(Modifier.selectableGroup()) {
+            SourceRow("Local folder", source == PhotoSource.LOCAL_FOLDER) { vm.setSource(PhotoSource.LOCAL_FOLDER) }
+            SourceRow("Google Photos", source == PhotoSource.AMBIENT) { vm.setSource(PhotoSource.AMBIENT) }
         }
 
         if (source == PhotoSource.AMBIENT) GoogleSection(vm.google, addFromGoogle)
-        else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        else FlowRow(itemVerticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton({ picker.launch(null) }) { Text("Pick folder") }
             Text(folderLabel(folder), color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (folder != null) OutlinedButton({ vm.useDefaultFolder() }) { Text("Use Pictures/Perch") }
@@ -109,6 +110,18 @@ fun PhotoSettingsSection(vm: PhotoSettingsViewModel = hiltViewModel()) {
     }
 }
 
+/** The whole row is the tap target, not just the 48 dp radio. */
+@Composable
+private fun SourceRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected, onClick = null, modifier = Modifier.padding(12.dp))
+        Text(label)
+    }
+}
+
 internal fun formatInterval(sec: Int): String = if (sec < 60) "$sec s" else "${sec / 60} min" + if (sec % 60 != 0) " ${sec % 60} s" else ""
 
 private fun folderLabel(uri: String?): String =
@@ -125,7 +138,7 @@ private fun GoogleSection(google: GooglePhotosRepository, addFromGoogle: () -> U
         "${library.count} photos downloaded · ${Formatter.formatShortFileSize(context, library.bytes)}",
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (status.running) OutlinedButton(google::cancelImport) { Text("Stop") }
         else Button(addFromGoogle) { Text("Add photos from Google Photos") }
         if (library.count > 0 && !status.running) OutlinedButton({ confirmRemove = true }) { Text("Remove all downloaded photos") }
