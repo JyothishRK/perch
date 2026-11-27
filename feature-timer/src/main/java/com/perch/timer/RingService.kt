@@ -38,6 +38,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.cancellation.CancellationException
 
 private const val TAG = "RingService"
 
@@ -111,17 +113,22 @@ class RingService : Service() {
         // prefs for this process) and fall back to the default alarm sound.
         val unlocked = getSystemService(UserManager::class.java).isUserUnlocked
         val settingsSound = if (!unlocked) null else runCatching { timerDeps().settings().alarmSoundUri.first() }.getOrNull()
+        // C8: the bundled tone is last; it lives in the APK, so it plays even before first unlock.
         val candidates = listOfNotNull(alarmSound, settingsSound).map(Uri::parse) +
-            listOfNotNull(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM), RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))
+            listOfNotNull(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM), RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)) +
+            bundledToneUri(this)
         for (uri in candidates) {
             if (!currentCoroutineContext().isActive || _current.value == null) return // stopped or restarted meanwhile
             val p = MediaPlayer()
             try {
                 p.setAudioAttributes(ALARM_ATTRS)
-                p.setDataSource(this, uri)
                 p.isLooping = true
                 p.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK)
-                p.prepare()
+                // C17: setDataSource / prepare can block on a slow provider; keep them off the main thread.
+                withContext(Dispatchers.IO) {
+                    p.setDataSource(this@RingService, uri)
+                    p.prepare()
+                }
                 if (!currentCoroutineContext().isActive) {
                     p.release()
                     return
@@ -130,8 +137,11 @@ class RingService : Service() {
                 player?.release()
                 player = p
                 return
+            } catch (e: CancellationException) {
+                p.release()
+                throw e
             } catch (e: Exception) {
-                PerchLog.w(TAG, "sound unplayable, trying next", e)
+                PerchLog.w(TAG, "sound $uri unplayable, trying next", e)
                 p.release()
             }
         }
@@ -192,6 +202,9 @@ class RingService : Service() {
                 fallback(context, ring)
             }
         }
+
+        /** The self-generated tone in res/raw: always readable, also in direct boot. */
+        internal fun bundledToneUri(context: Context): Uri = Uri.parse("android.resource://${context.packageName}/${R.raw.perch_alarm}")
 
         fun stop(context: Context) = context.startService(Intent(context, RingService::class.java).setAction(ACTION_STOP))
         fun snooze(context: Context) = context.startService(Intent(context, RingService::class.java).setAction(ACTION_SNOOZE))

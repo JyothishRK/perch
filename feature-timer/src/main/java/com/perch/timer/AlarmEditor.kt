@@ -1,5 +1,7 @@
 package com.perch.timer
 
+import android.content.Context
+import android.net.Uri
 import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -184,6 +186,18 @@ internal fun AlarmEditor(initial: AlarmEntity?, onSave: (AlarmEntity) -> Unit, o
                 }
             }
 
+            // C8: a tone on shared storage can be unreadable (moved, revoked, or before first unlock); say so now.
+            val playable by produceState(true, sound) {
+                value = withContext(Dispatchers.IO) { sound == null || canOpen(context, sound!!) }
+            }
+            if (!playable) {
+                Text(
+                    "Perch can't open this sound, so the alarm will use the default tone.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
             if (initial != null) {
                 TextButton(onClick = onDelete, Modifier.fillMaxWidth().height(56.dp)) {
                     Text("Delete Alarm", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
@@ -292,3 +306,6 @@ private fun UnitLabel(text: String) {
 }
 
 private fun twoDigits(n: Int) = n.toString().padStart(2, '0')
+
+private fun canOpen(context: Context, uri: String): Boolean =
+    runCatching { context.contentResolver.openAssetFileDescriptor(Uri.parse(uri), "r")?.use { true } ?: false }.getOrDefault(false)
