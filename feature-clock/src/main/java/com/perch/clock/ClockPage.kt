@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.style.LineHeightStyle
@@ -129,7 +130,7 @@ fun ClockPage(onOpenSettings: () -> Unit = {}, vm: ClockViewModel = hiltViewMode
 @Composable
 private fun BigTime(time: String, ampm: String?, color: Color, modifier: Modifier) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        BoxWithConstraints(modifier, contentAlignment = Alignment.CenterStart) {
+        BoxWithConstraints(modifier.clearAndSetSemantics { contentDescription = spokenTime(time, ampm) }, contentAlignment = Alignment.CenterStart) {
             // Slots: 4 digits at 0.55 em + colon at 0.27 em = 2.47 em wide, plus 0.45 em reserved for AM/PM in 12 h.
             // Sized for the widest case ("12:30") so the size does not jump between 9:59 and 10:00.
             val sizeDp = minOf(maxWidth / (if (ampm != null) 2.92f else 2.47f), maxHeight / 1.2f)

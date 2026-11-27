@@ -1,6 +1,16 @@
 package com.perch.media
 
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -79,7 +89,7 @@ fun NowPlayingPage() {
         onPauseOrDispose { vm.setResumed(false) }
     }
 
-    // One-second redraw (progress + external volume changes), only while the page is visible.
+    // One-second redraw for the progress bar only, while the page is visible.
     val now = remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(visible) {
@@ -87,10 +97,39 @@ fun NowPlayingPage() {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 now.longValue = SystemClock.elapsedRealtime()
-                vm.refreshVolume()
                 delay(1000)
             }
         }
+    }
+
+    // Hardware-key and other external volume changes arrive as Settings.System writes; no polling.
+    val resolver = LocalContext.current.contentResolver
+    LifecycleResumeEffect(visible) {
+        var observer: ContentObserver? = null
+        if (visible) {
+            observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) = vm.refreshVolume()
+            }
+            resolver.registerContentObserver(Settings.System.CONTENT_URI, true, observer)
+            vm.refreshVolume()
+        }
+        onPauseOrDispose { observer?.let(resolver::unregisterContentObserver) }
+    }
+
+    var showDisclosure by remember { mutableStateOf(false) }
+    if (showDisclosure) {
+        AlertDialog(
+            onDismissRequest = { showDisclosure = false },
+            title = { Text("Notification access") },
+            text = {
+                Text(
+                    "Android has no separate permission for media controls, so it grants notification access to all notifications. " +
+                        "Perch only reads the media session to show and control what's playing. It ignores notifications and never stores them.",
+                )
+            },
+            confirmButton = { TextButton({ showDisclosure = false; vm.openAccessSettings() }) { Text("Continue") } },
+            dismissButton = { TextButton({ showDisclosure = false }) { Text("Not now") } },
+        )
     }
 
     PageScaffold(showCornerClock = true) {
@@ -98,7 +137,7 @@ fun NowPlayingPage() {
         when {
             !ui.accessGranted -> Message(
                 "Perch needs notification access to show and control what's playing",
-                "Open settings", vm::openAccessSettings,
+                "Open settings", { showDisclosure = true },
                 // Android 13+ blocks this toggle for sideloaded apps until "Allow restricted settings" is on.
                 hint = if (vm.showRestrictedHint) RESTRICTED_HINT else null,
                 secondButton = if (vm.showRestrictedHint) "App info" else null,
@@ -206,10 +245,13 @@ private fun Progress(t: Track, playing: Boolean, now: State<Long>) {
 
 @Composable
 private fun Controls(t: Track, playing: Boolean, vm: NowPlayingViewModel) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-        RoundButton(Glyphs.Prev, "Previous", 56.dp, vm::previous, enabled = t.canPrev)
-        RoundButton(if (playing) Glyphs.Pause else Glyphs.Play, if (playing) "Pause" else "Play", 72.dp, vm::playPause, filled = true)
-        RoundButton(Glyphs.Next, "Next", 56.dp, vm::next, enabled = t.canNext)
+    // Transport controls are never mirrored (convention for media), and the Canvas glyphs don't mirror either.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+            RoundButton(Glyphs.Prev, "Previous", 56.dp, vm::previous, enabled = t.canPrev)
+            RoundButton(if (playing) Glyphs.Pause else Glyphs.Play, if (playing) "Pause" else "Play", 72.dp, vm::playPause, filled = true)
+            RoundButton(Glyphs.Next, "Next", 56.dp, vm::next, enabled = t.canNext)
+        }
     }
 }
 
