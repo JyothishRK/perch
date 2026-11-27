@@ -106,7 +106,7 @@ class AlarmScheduler @Inject constructor(
      * An alarm or snooze up to [MISSED_GRACE_MS] late rings at once; later than that is reported as missed
      * (C3: a one-shot is turned off instead of silently moving to tomorrow). An expired timer rings at once.
      */
-    suspend fun rescheduleAll(afterBoot: Boolean) = lock.withLock {
+    suspend fun rescheduleAll(afterBoot: Boolean = false) = lock.withLock {
         val now = now()
         for (a in dao.alarms()) {
             a.snoozeUntil?.let { s ->
