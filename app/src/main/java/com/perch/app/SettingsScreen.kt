@@ -286,7 +286,10 @@ private fun ReliabilitySection() {
         )
         Missing.entries.forEach { m ->
             val ok = m !in missing
-            StatusRow(m.label, ok, if (ok) "On" else m.action) { m.fix(context) }
+            StatusRow(m.label, ok, if (ok) "On" else m.action) {
+                m.fix(context)
+                missing = missingPermissions(context) // Turn up changes the volume in place, with no resume
+            }
         }
         if (oem) {
             StatusRow(

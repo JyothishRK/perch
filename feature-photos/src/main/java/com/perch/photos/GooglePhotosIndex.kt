@@ -60,12 +60,15 @@ internal fun parseMediaItems(body: String): Pair<List<PickedItem>, String?> {
     return items to o.str("nextPageToken")?.ifEmpty { null }
 }
 
-internal fun parseIndex(text: String): List<GPhoto> = runCatching {
+internal fun parseIndex(text: String): List<GPhoto> = parseIndexOrNull(text).orEmpty()
+
+/** null when [text] isn't a valid index (truncated or corrupt), so callers can tell it from an empty one. */
+internal fun parseIndexOrNull(text: String): List<GPhoto>? = runCatching {
     (json.parseToJsonElement(text) as JsonArray).mapNotNull { e ->
         val o = e as? JsonObject ?: return@mapNotNull null
         GPhoto(o.str("id") ?: return@mapNotNull null, o.str("createTime"), o.str("filename"))
     }
-}.getOrDefault(emptyList())
+}.getOrNull()
 
 internal fun indexToJson(photos: List<GPhoto>): String = buildJsonArray {
     photos.forEach { p -> add(buildJsonObject { put("id", p.id); put("createTime", p.createTime); put("filename", p.filename) }) }
@@ -111,11 +114,16 @@ class GooglePhotosProvider(private val dir: File) : PhotoProvider {
     }
 }
 
-internal fun readIndex(dir: File): List<GPhoto> = File(dir, "index.json").takeIf { it.exists() }?.let { parseIndex(it.readText()) }.orEmpty()
+internal fun readIndex(dir: File): List<GPhoto> = readIndexOrNull(dir).orEmpty()
+
+/** The index, or null if it is missing or unreadable (then no file may be judged an orphan). */
+internal fun readIndexOrNull(dir: File): List<GPhoto>? =
+    File(dir, "index.json").takeIf { it.exists() }?.let { runCatching { parseIndexOrNull(it.readText()) }.getOrNull() }
 
 internal fun writeIndex(dir: File, photos: List<GPhoto>) {
     dir.mkdirs()
     val tmp = File(dir, "index.json.tmp")
-    tmp.writeText(indexToJson(photos))
+    // fsync before the rename, so power loss can't leave an empty index.json behind.
+    java.io.FileOutputStream(tmp).use { out -> out.write(indexToJson(photos).toByteArray()); out.fd.sync() }
     tmp.renameTo(File(dir, "index.json"))
 }

@@ -65,5 +65,16 @@ fun lateness(atMs: Long?, nowMs: Long, graceMs: Long = MISSED_GRACE_MS): Latenes
  * C13: where a running timer should end after re-arming. Within one boot the elapsed-time end is the
  * truth (a wall-clock change must not stretch or cut the timer); after a reboot only the wall clock is left.
  */
-fun timerEndAfterReschedule(endAtMs: Long, endElapsed: Long?, nowMs: Long, elapsedNow: Long, afterBoot: Boolean): Long =
-    if (afterBoot || endElapsed == null) endAtMs else nowMs + (endElapsed - elapsedNow).coerceAtLeast(0)
+fun timerEndAfterReschedule(
+    endAtMs: Long,
+    endElapsed: Long?,
+    nowMs: Long,
+    elapsedNow: Long,
+    afterBoot: Boolean,
+    totalMs: Long = Long.MAX_VALUE,
+): Long {
+    val left = endElapsed?.let { it - elapsedNow }
+    // More left than the whole timer means endElapsed is from an earlier boot whose broadcast never arrived
+    // (force-stopped, or an OEM blocking auto-launch): only the wall clock is left then.
+    return if (afterBoot || left == null || left > totalMs) endAtMs else nowMs + left.coerceAtLeast(0)
+}

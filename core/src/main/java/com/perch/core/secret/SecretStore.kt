@@ -19,6 +19,7 @@ import com.perch.core.log.PerchLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import java.security.InvalidKeyException
 import java.security.KeyStore
 import java.security.UnrecoverableKeyException
 import javax.crypto.AEADBadTagException
@@ -36,6 +37,8 @@ interface SecretStore {
     suspend fun get(key: SecretKey): String?
     suspend fun put(key: SecretKey, value: String)
     suspend fun clear(key: SecretKey)
+    /** True while a value is stored, readable or not; tells "no key" apart from a transient read failure. */
+    suspend fun contains(key: SecretKey): Boolean
 }
 
 private val Context.secretDataStore by preferencesDataStore(
@@ -52,6 +55,7 @@ internal fun isPermanentDecryptFailure(t: Throwable): Boolean =
     t is AEADBadTagException || // wrong key or tampered data
         t is IllegalArgumentException || // bad Base64 or a blob shorter than the IV
         t is KeyPermanentlyInvalidatedException ||
+        t is InvalidKeyException || // many Keystore builds report a dead key this way
         t is UnrecoverableKeyException
 
 /** AES-256-GCM with a non-exportable Android Keystore key; ciphertext lives in its own DataStore. */
@@ -86,6 +90,10 @@ internal class KeystoreSecretStore @Inject constructor(@ApplicationContext conte
         val blob = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
         store.edit { it[pref(key)] = Base64.encodeToString(blob, Base64.NO_WRAP) }
         Unit
+    }
+
+    override suspend fun contains(key: SecretKey): Boolean = withContext(Dispatchers.IO) {
+        runCatching { store.data.first()[pref(key)] != null }.getOrDefault(true) // unreadable store: assume still there
     }
 
     override suspend fun clear(key: SecretKey) = withContext(Dispatchers.IO) {

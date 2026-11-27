@@ -103,9 +103,12 @@ internal class ClaudeRepository @Inject internal constructor(
             if (manual && !schedule.manualAllowed()) return false
             if (!manual && (!schedule.autoDue() || mem.value.error == FetchError.AUTH)) return true
         }
-        // get() is null for "no key" and for a transient Keystore failure. Never treat it as a
-        // disconnect (disconnect() does that explicitly); just try again on the next poll.
-        val key = secrets.get(SecretKey.CLAUDE_SESSION_KEY) ?: return true
+        // get() is null for "no key" and for a transient Keystore failure: only a key that is really
+        // gone (e.g. cleared as undecryptable) counts as disconnected; otherwise try again next poll.
+        val key = secrets.get(SecretKey.CLAUDE_SESSION_KEY) ?: run {
+            if (!secrets.contains(SecretKey.CLAUDE_SESSION_KEY)) mem.update { it.copy(hasKey = false) }
+            return true
+        }
         if (mem.value.hasKey != true) mem.update { it.copy(hasKey = true) }
         if (!settings.claudeEnabled.first()) return true
         if (!isValidSessionKey(key)) { // corrupt stored key: ask for a new one instead of crashing

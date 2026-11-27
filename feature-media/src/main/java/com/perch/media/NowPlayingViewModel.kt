@@ -234,9 +234,10 @@ class NowPlayingViewModel @Inject constructor(
     fun playPause() {
         val c = picked ?: return
         val active = isActiveState(c.playbackState?.state)
-        if (shouldPause(active, c.playbackState?.actions ?: 0L)) c.transportControls.pause() else c.transportControls.play()
-        // Optimistic: flip the button now, drop the guess if the session never answers.
-        _ui.value = _ui.value.copy(pendingPlaying = !active)
+        val pause = shouldPause(active, c.playbackState?.actions ?: 0L)
+        if (pause) c.transportControls.pause() else c.transportControls.play()
+        // Optimistic: show what the sent command does, drop the guess if the session never answers.
+        _ui.value = _ui.value.copy(pendingPlaying = !pause)
         pendingJob?.cancel()
         pendingJob = viewModelScope.launch { delay(1500); _ui.value = _ui.value.copy(pendingPlaying = null) }
     }

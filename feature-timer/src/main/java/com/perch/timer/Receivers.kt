@@ -49,7 +49,12 @@ class SystemEventsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         PerchLog.i(TAG, "${intent.action}: rescheduling")
         val scheduler = context.timerDeps().scheduler()
-        runAsync { scheduler.rescheduleAll(afterBoot = intent.action in BOOT_ACTIONS) }
+        runAsync {
+            scheduler.rescheduleAll(
+                afterBoot = intent.action in BOOT_ACTIONS,
+                clockChanged = intent.action == Intent.ACTION_TIME_CHANGED || intent.action == Intent.ACTION_TIMEZONE_CHANGED,
+            )
+        }
     }
 }
 

@@ -106,11 +106,13 @@ class AlarmScheduler @Inject constructor(
      * An alarm or snooze up to [MISSED_GRACE_MS] late rings at once; later than that is reported as missed
      * (C3: a one-shot is turned off instead of silently moving to tomorrow). An expired timer rings at once.
      */
-    suspend fun rescheduleAll(afterBoot: Boolean = false) = lock.withLock {
+    suspend fun rescheduleAll(afterBoot: Boolean = false, clockChanged: Boolean = false) = lock.withLock {
         val now = now()
+        // A clock change clears nothing: AlarmManager still delivers alarms that are now in the past, so ring them.
+        fun late(at: Long?) = lateness(at, now).let { if (clockChanged && it == Lateness.MISSED) Lateness.RING_NOW else it }
         for (a in dao.alarms()) {
             a.snoozeUntil?.let { s ->
-                if (lateness(s, now) == Lateness.MISSED) {
+                if (late(s) == Lateness.MISSED) {
                     dao.setSnoozeUntil(a.id, null)
                     notifyMissed(a, s)
                 } else {
@@ -118,7 +120,7 @@ class AlarmScheduler @Inject constructor(
                 }
             }
             if (!a.enabled) continue
-            when (lateness(a.nextAt, now)) {
+            when (late(a.nextAt)) {
                 Lateness.ON_TIME -> schedule(a) // recomputed, so a time-zone change moves it to the new local time
                 Lateness.RING_NOW -> set(a.nextAt!!, alarmPi(a.id)) // in the past: fires immediately
                 Lateness.MISSED -> {
@@ -135,7 +137,7 @@ class AlarmScheduler @Inject constructor(
         val t = dao.timer()
         val end = t?.endAt
         if (t != null && end != null) {
-            val newEnd = timerEndAfterReschedule(end, t.endElapsed, now, elapsed(), afterBoot)
+            val newEnd = timerEndAfterReschedule(end, t.endElapsed, now, elapsed(), afterBoot, t.totalMs)
             dao.setTimer(t.copy(endAt = newEnd, endElapsed = elapsed() + (newEnd - now).coerceAtLeast(0)))
             set(newEnd, timerPi())
         }
@@ -150,7 +152,9 @@ class AlarmScheduler @Inject constructor(
 
     /** Called when a snooze fires. null = cancelled or the alarm was deleted, don't ring. */
     suspend fun onSnoozeFired(alarmId: Int): AlarmEntity? {
-        val a = dao.alarm(alarmId)?.takeIf { it.snoozeUntil != null } ?: return null
+        // Not gated on snoozeUntil: that write can be lost if the process dies right after Snooze, and
+        // cancel, edit and delete already cancel this PendingIntent.
+        val a = dao.alarm(alarmId) ?: return null
         dao.setSnoozeUntil(alarmId, null)
         return a
     }

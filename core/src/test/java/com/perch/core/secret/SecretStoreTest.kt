@@ -14,6 +14,7 @@ class SecretStoreTest {
         assertTrue(isPermanentDecryptFailure(AEADBadTagException()))
         assertTrue(isPermanentDecryptFailure(IllegalArgumentException("bad base64")))
         assertTrue(isPermanentDecryptFailure(UnrecoverableKeyException()))
+        assertTrue(isPermanentDecryptFailure(java.security.InvalidKeyException()))
         assertFalse(isPermanentDecryptFailure(ProviderException("keystore busy")))
         assertFalse(isPermanentDecryptFailure(KeyStoreException()))
         assertFalse(isPermanentDecryptFailure(IOException()))

@@ -49,6 +49,7 @@ class GooglePhotosIndexTest {
         val photos = listOf(GPhoto("a1", "2021-03-12T10:15:30Z", "IMG_1.jpg"), GPhoto("b2", null, null))
         assertEquals(photos, parseIndex(indexToJson(photos)))
         assertTrue(parseIndex("not json").isEmpty())
+        assertEquals(null, parseIndexOrNull(""))
         assertEquals(1615544130000L, photos[0].takenMillis)
         assertEquals("a_b_c", safeId("a/b.c"))
     }

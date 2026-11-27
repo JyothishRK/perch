@@ -29,4 +29,8 @@ class RescheduleTest {
 
     @Test fun elapsedEndInThePastRingsNow() =
         assertEquals(now, timerEndAfterReschedule(now + 99, endElapsed = 100, nowMs = now, elapsedNow = 200, afterBoot = false))
+
+    @Test fun missedBootBroadcastFallsBackToWallClock() =
+        // Up 3 days, rebooted, no BOOT_COMPLETED: the old elapsed end would push a 5 min timer out by days.
+        assertEquals(now + 300_000, timerEndAfterReschedule(now + 300_000, endElapsed = 259_500_000, nowMs = now, elapsedNow = 60_000, afterBoot = false, totalMs = 1_500_000))
 }

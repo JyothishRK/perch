@@ -101,10 +101,11 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
 
     /** Leftovers of a killed import: partial downloads, a half-written index, and (unless resuming) unindexed files. */
     private fun cleanStale(keepOrphans: Boolean) {
-        val ids = readIndex(dir).map { safeId(it.id) }.toSet()
+        val index = readIndexOrNull(dir)
+        val ids = index.orEmpty().map { safeId(it.id) }.toSet()
         dir.listFiles().orEmpty().forEach { f ->
             val stale = f.extension == "part" || f.name == "index.json.tmp" ||
-                (!keepOrphans && f.extension == "jpg" && f.nameWithoutExtension !in ids)
+                (!keepOrphans && index != null && f.extension == "jpg" && f.nameWithoutExtension !in ids)
             if (stale) f.delete()
         }
     }

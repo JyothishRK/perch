@@ -277,6 +277,8 @@ class RingService : Service() {
                 NotificationManagerCompat.from(context).notify(FALLBACK_ID, n)
             } catch (e: Exception) {
                 PerchLog.e(TAG, "fallback notification failed", e)
+            } finally {
+                RingWakeLock.release() // the notification rings by itself; don't hold the CPU for the 60 s timeout
             }
         }
 
