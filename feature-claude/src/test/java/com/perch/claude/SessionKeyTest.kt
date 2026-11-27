@@ -1,7 +1,9 @@
 package com.perch.claude
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SessionKeyTest {
@@ -21,6 +23,14 @@ class SessionKeyTest {
         assertEquals("sk-fake", normalizeSessionKey("xsessionKey=sk-wrong; sessionKey=sk-fake"))
         assertNull(normalizeSessionKey("xsessionKey=sk-wrong"))
         assertNull(normalizeSessionKey("a=1; xsessionKey=sk-wrong; b=2"))
+    }
+
+    @Test fun clipHoldsKeyOnlyWhenTheKeyIsOnTheClipboard() {
+        assertTrue(clipHoldsKey("sk-fake", "sk-fake"))
+        assertTrue(clipHoldsKey("my key: sk-fake", "sessionKey=sk-fake"))
+        assertFalse(clipHoldsKey("something else", "sk-fake"))
+        assertFalse(clipHoldsKey(null, "sk-fake"))
+        assertFalse(clipHoldsKey("", ""))
     }
 
     @Test fun rejectsBadChars() {

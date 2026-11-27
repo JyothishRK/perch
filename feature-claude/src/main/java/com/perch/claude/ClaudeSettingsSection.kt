@@ -1,6 +1,8 @@
 package com.perch.claude
 
 import android.annotation.SuppressLint
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Message
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -40,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -133,20 +136,38 @@ private fun statusLine(state: ClaudeUiState): String = when (state) {
     is ClaudeUiState.Shown -> "Connected" + (state.plan?.let { " · $it" } ?: "") + "."
 }
 
+/** Clears the clipboard if it still holds the key that was just pasted. */
+private fun clearClipIfKey(context: Context, submitted: String) {
+    runCatching {
+        val cm = context.getSystemService(ClipboardManager::class.java) ?: return
+        val clip = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text
+        if (clipHoldsKey(clip, submitted)) cm.clearPrimaryClip()
+    }
+}
+
+/** True if [clip] contains the session key in [submitted] (the raw text that was connected). */
+internal fun clipHoldsKey(clip: CharSequence?, submitted: String): Boolean {
+    val key = normalizeSessionKey(submitted) ?: return false
+    return clip?.contains(key) == true
+}
+
 @Composable
 private fun PasteKey(onSubmit: (String, (ConnectResult) -> Unit) -> Unit, reconnect: Boolean, focusSignal: Int) {
     var value by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     val focus = remember { FocusRequester() }
+    val context = LocalContext.current
     LaunchedEffect(focusSignal) { if (focusSignal > 0) focus.requestFocus() }
     val submit = {
-        onSubmit(value) { r ->
+        val submitted = value
+        onSubmit(submitted) { r ->
             error = when (r) {
                 ConnectResult.OK -> null
                 ConnectResult.INVALID -> "Invalid key: it has spaces or non-ASCII characters. Re-copy it."
                 ConnectResult.STORE_FAILED -> "Couldn't save the key on this phone. Try again."
             }
-            if (r == ConnectResult.OK) value = ""
+            value = "" // don't keep the key in Compose state, on failure either
+            if (r == ConnectResult.OK) clearClipIfKey(context, submitted)
         }
     }
     Text("Paste session key (works with Google accounts)", style = MaterialTheme.typography.titleSmall)
@@ -169,7 +190,7 @@ private fun PasteKey(onSubmit: (String, (ConnectResult) -> Unit) -> Unit, reconn
             isError = error != null,
             supportingText = error?.let { msg -> { Text(msg) } },
             visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { if (value.isNotBlank()) submit() }),
             modifier = Modifier.weight(1f).focusRequester(focus),
         )
@@ -237,7 +258,8 @@ private fun LoginDialog(onKey: (String, onFail: () -> Unit) -> Unit, onUsePasteK
                     singleLine = true,
                     isError = linkError,
                     supportingText = if (linkError) ({ Text("Paste the claude.ai link from the email.") }) else null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                    // Password type so the keyboard doesn't learn or suggest the one-time link.
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false, imeAction = ImeAction.Go),
                     modifier = Modifier.weight(1f),
                 )
                 Button(enabled = link.isNotBlank(), onClick = {
