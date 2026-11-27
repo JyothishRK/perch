@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -52,7 +53,10 @@ class MainActivity : ComponentActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
         }
         // ponytail: one tiny DataStore read on the main thread so the saved page is there on frame 1.
-        val initial = runBlocking { settings.lastPage.first() }
+        // Bounded and guarded: a slow or broken store opens on the Clock page instead of hanging or crashing.
+        val initial = runCatching { runBlocking { withTimeoutOrNull(FIRST_READ_TIMEOUT_MS) { settings.lastPage.first() } } }
+            .onFailure { PerchLog.e("MainActivity", "lastPage read failed", it) }
+            .getOrNull() ?: 0
         setContent {
             val night = nightState()
             LaunchedEffect(night) { setBrightness(if (night) NIGHT_BRIGHTNESS else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) }
@@ -96,5 +100,8 @@ class MainActivity : ComponentActivity() {
         window.attributes = window.attributes.also { it.screenBrightness = value }
     }
 
-    private companion object { const val NIGHT_BRIGHTNESS = 0.05f }
+    private companion object {
+        const val NIGHT_BRIGHTNESS = 0.05f
+        const val FIRST_READ_TIMEOUT_MS = 500L
+    }
 }

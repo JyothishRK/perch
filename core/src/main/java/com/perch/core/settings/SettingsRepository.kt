@@ -2,23 +2,31 @@ package com.perch.core.settings
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 import java.time.LocalTime
 import javax.inject.Inject
 import javax.inject.Singleton
 
 enum class PhotoSource { LOCAL_FOLDER, AMBIENT }
 
-private val Context.settingsDataStore by preferencesDataStore("settings")
+// A corrupt file would otherwise throw on every read and crash-loop the app: start from defaults instead.
+private val Context.settingsDataStore by preferencesDataStore(
+    "settings",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 /** All non-secret app settings. Secrets go in [com.perch.core.secret.SecretStore]. */
 @Singleton
@@ -40,7 +48,11 @@ class SettingsRepository internal constructor(private val store: DataStore<Prefe
         val claudePlanName = stringPreferencesKey("claude_plan_name")
     }
 
-    private fun <T> read(f: (Preferences) -> T): Flow<T> = store.data.map(f).distinctUntilChanged()
+    private fun <T> read(f: (Preferences) -> T): Flow<T> =
+        store.data
+            .catch { if (it is IOException) emit(emptyPreferences()) else throw it } // unreadable: use defaults
+            .map(f)
+            .distinctUntilChanged()
     private suspend fun <T> write(key: Preferences.Key<T>, value: T?) {
         store.edit { if (value == null) it.remove(key) else it[key] = value }
     }
