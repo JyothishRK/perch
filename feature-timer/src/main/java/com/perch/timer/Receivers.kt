@@ -19,6 +19,7 @@ class AlarmReceiver : BroadcastReceiver() {
         val id = intent.getIntExtra(EXTRA_ID, 0)
         val scheduler = context.timerDeps().scheduler()
         runAsync {
+            scheduler.reportLostRing() // M8: a ring cut off earlier, now that the process is back
             val ring = try {
                 when (kind) {
                     KIND_ALARM -> scheduler.onAlarmFired(id)?.toRing()
