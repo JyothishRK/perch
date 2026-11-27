@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -53,13 +53,18 @@ class RingingActivity : ComponentActivity() {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceEvenly,
                 ) {
-                    Text(ring?.label.orEmpty(), style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
+                    Text(ring?.displayLabel.orEmpty(), style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
                     Text(time, style = MaterialTheme.typography.displayLarge, color = MaterialTheme.colorScheme.onBackground)
                     Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-                        val big = Modifier.width(260.dp).height(88.dp)
-                        if (ring?.snooze != false) {
+                        val big = Modifier.widthIn(min = 200.dp, max = 260.dp).height(88.dp)
+                        if (ring?.canSnooze == true) {
                             OutlinedButton(onClick = { RingService.snooze(this@RingingActivity); finish() }, modifier = big) {
                                 Text("Snooze 5", fontSize = 30.sp)
+                            }
+                        }
+                        if (ring?.hasTimer == true) {
+                            OutlinedButton(onClick = { RingService.plusMinute(this@RingingActivity); finish() }, modifier = big) {
+                                Text("+1 min", fontSize = 30.sp)
                             }
                         }
                         Button(onClick = { RingService.stop(this@RingingActivity); finish() }, modifier = big) {

@@ -136,8 +136,9 @@ fun TimerPage(vm: TimerViewModel = hiltViewModel()) {
             val snoozed = alarms.filter { it.snoozeUntil != null }.minByOrNull { it.snoozeUntil!! } // C4
             val timeFmt = rememberTimeFormatter(amPm = true)
             if (ring != null) {
-                Notice("Ringing: ${ring.label}", notice) {
-                    if (ring.snooze) TextButton(onClick = { RingService.snooze(context) }) { Text("Snooze") }
+                Notice("Ringing: ${ring.displayLabel}", notice) {
+                    if (ring.canSnooze) TextButton(onClick = { RingService.snooze(context) }) { Text("Snooze") }
+                    if (ring.hasTimer) TextButton(onClick = { RingService.plusMinute(context) }) { Text("+1 min") }
                     TextButton(onClick = { RingService.stop(context) }) { Text("Stop") }
                 }
             } else if (snoozed != null) {

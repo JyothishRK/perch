@@ -174,6 +174,11 @@ class AlarmScheduler @Inject constructor(
         appScope.launch { dao.setSnoozeUntil(id, at) }
     }
 
+    /** C11: "+1 min" on a finished timer. Leaves a timer the user started meanwhile alone. */
+    fun addMinute(label: String) {
+        appScope.launch { if (dao.timer() == null) startTimer(label, 60_000) }
+    }
+
     suspend fun cancelSnooze(alarmId: Int) {
         cancel(snoozePi(alarmId))
         dao.setSnoozeUntil(alarmId, null)
