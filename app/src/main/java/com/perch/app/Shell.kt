@@ -41,6 +41,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -89,8 +90,8 @@ fun PerchShell(
     }
 
     // Burn-in: a slow deterministic path of up to +-12 dp, one step a minute.
-    val now by ticker.now.collectAsStateWithLifecycle()
-    val shift = burnInOffset(now.toEpochSecond() / 60)
+    // PF-01: read only in the offset's layout lambda, so a new minute re-places one node instead of recomposing the shell.
+    val now = ticker.now.collectAsStateWithLifecycle()
 
     // Dots and gear fade out after a few idle seconds so no static pixels sit on the OLED; any touch or page change brings them back.
     var touches by remember { mutableIntStateOf(0) }
@@ -113,7 +114,12 @@ fun PerchShell(
                     }
                 },
         ) {
-            Box(Modifier.fillMaxSize().offset(shift.first.dp, shift.second.dp)) {
+            Box(
+                Modifier.fillMaxSize().offset {
+                    val (x, y) = burnInOffset(now.value.toEpochSecond() / 60)
+                    IntOffset(x.dp.roundToPx(), y.dp.roundToPx())
+                },
+            ) {
                 if (showSettings) {
                     SettingsScreen(scrollToReliability = settingsAtReliability, onClose = { showSettings = false })
                 } else {
