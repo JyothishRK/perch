@@ -107,6 +107,9 @@ fun PerchShell(
         }
     }
     val chromeAlpha = animateFloatAsState(if (chromeShown) 1f else 0f, tween(600), label = "chrome")
+    // A tap that lands while the chrome is faded only wakes it: the invisible gear must not open Settings.
+    // TalkBack activates by accessibility action (no touch reaches here), so it always works.
+    val downWhileHidden = remember { booleanArrayOf(false) }
 
     PerchTheme(night = night) {
         Box(
@@ -115,6 +118,7 @@ fun PerchShell(
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        downWhileHidden[0] = chromeAlpha.value < 0.5f
                         touches++
                     }
                 },
@@ -139,7 +143,10 @@ fun PerchShell(
                     )
                     // AX-05: stays composed while faded, so TalkBack (hover events, no touches) can always reach it.
                     if (pagerState.currentPage != Page.CLOCK.ordinal) IconButton(
-                        onClick = { settingsAtReliability = false; showSettings = true },
+                        onClick = {
+                            if (!downWhileHidden[0]) { settingsAtReliability = false; showSettings = true }
+                            downWhileHidden[0] = false
+                        },
                         modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp).size(48.dp)
                             .graphicsLayer { alpha = chromeAlpha.value },
                     ) {
