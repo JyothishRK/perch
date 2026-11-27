@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -59,7 +61,7 @@ fun PhotoFramePage(vm: PhotoViewModel = hiltViewModel(), onLongPress: (() -> Uni
 
     PageScaffold(showCornerClock = false) {
         when (val s = state) {
-            PhotoUiState.Loading -> Unit
+            PhotoUiState.Loading -> Loading()
             is PhotoUiState.Empty -> if (s.google) GoogleEmptyTile(vm.google) else EmptyTile(s.noPermission, vm)
             is PhotoUiState.Showing -> Frame(s.photo, vm, onLongPress)
         }
@@ -93,7 +95,7 @@ private fun Frame(photo: Photo, vm: PhotoViewModel, onLongPress: (() -> Unit)?) 
             },
     ) {
         Crossfade(shown, animationSpec = tween(1000), label = "photo") { p ->
-            if (p != null) AsyncImage(model = remember(p) { photoRequest(context, p) }, contentDescription = null, imageLoader = loader, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            if (p == null) Loading() else AsyncImage(model = remember(p) { photoRequest(context, p) }, contentDescription = null, imageLoader = loader, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
         if (overlay) {
             val caption = listOfNotNull(photo.album.ifEmpty { null }, photo.dateTaken?.let(::formatDate), photo.place).joinToString(" · ")
@@ -132,6 +134,14 @@ private fun ClockPill(vm: PhotoViewModel, modifier: Modifier) {
     )
 }
 
+/** A quiet spinner instead of a black screen while the first photo loads. */
+@Composable
+private fun Loading() {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(Modifier.size(32.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, strokeWidth = 3.dp)
+    }
+}
+
 @Composable
 private fun EmptyTile(noPermission: Boolean, vm: PhotoViewModel) {
     val context = LocalContext.current
@@ -164,6 +174,8 @@ private fun EmptyTile(noPermission: Boolean, vm: PhotoViewModel) {
                     else -> permission.launch(readImagesPermission)
                 }
             }) { Text(if (!noPermission) "Choose folder" else if (denied) "Open settings" else "Allow access") }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(vm::useGoogle) { Text("Use Google Photos") }
         }
     }
 }

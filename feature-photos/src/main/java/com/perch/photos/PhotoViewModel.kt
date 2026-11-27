@@ -124,5 +124,6 @@ class PhotoViewModel @Inject constructor(
         // Returning from system Settings after granting access: re-check.
         if (value && (_state.value as? PhotoUiState.Empty)?.noPermission == true) reload.value++
     }
+    fun useGoogle() { viewModelScope.launch { settings.setPhotoSource(PhotoSource.AMBIENT) } }
     fun onFolderPicked(uri: Uri) { viewModelScope.launch { settings.saveFolder(app, uri) } }
 }
