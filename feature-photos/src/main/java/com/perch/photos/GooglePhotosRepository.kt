@@ -126,8 +126,11 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
     }
 
     fun startImport() {
-        if (job?.isActive == true) return
-        job = scope.launch { runImport() }
+        if (_status.value.running) return // an import is already going
+        status("Opening Google Photos…") // shows at once, even while waiting on a Remove all
+        val previous = job // a Remove all or the startup clean-up finishes first, instead of the tap being ignored
+        job = scope.launch { previous?.join(); runImport() }
+            .apply { invokeOnCompletion { if (_status.value.running) _status.value = Status() } } // stopped before it began
     }
 
     fun cancelImport() { job?.cancel() }
