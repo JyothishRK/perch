@@ -13,6 +13,7 @@ import com.perch.core.secret.SecretStore
 import com.perch.core.settings.SettingsRepository
 import com.perch.core.time.ClockTicker
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,6 +37,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private val Context.claudeCache by preferencesDataStore("claude_usage_cache")
+
+internal enum class ConnectResult { OK, INVALID, STORE_FAILED }
 
 /**
  * Owns the Claude connection: session key (SecretStore), org selection, usage fetch + schedule,
@@ -85,6 +88,7 @@ internal class ClaudeRepository @Inject internal constructor(
     /** Runs while the caller is STARTED: polls only while page 4 is on screen. */
     suspend fun pollWhileVisible() {
         visibility.isVisible(Page.CLAUDE).collectLatest { visible ->
+            if (visible) schedule.resumed()
             while (visible) {
                 refresh()
                 delay((schedule.nextAutoAt() - clock()).coerceAtLeast(IDLE_CHECK_MS))
@@ -92,22 +96,21 @@ internal class ClaudeRepository @Inject internal constructor(
         }
     }
 
-    /** [manual] = tap / pull; [force] = after connect or org change. */
-    suspend fun refresh(manual: Boolean = false, force: Boolean = false): Unit = mutex.withLock {
-        if (mem.value.hasKey == null) return // init not done; poll loop comes back
+    /** [manual] = tap / pull; [force] = after connect or org change. False = a manual refresh hit the 1/min floor. */
+    suspend fun refresh(manual: Boolean = false, force: Boolean = false): Boolean = mutex.withLock {
+        if (mem.value.hasKey == null) return true // init not done; poll loop comes back
         if (!force) {
-            if (manual && !schedule.manualAllowed()) return
-            if (!manual && (!schedule.autoDue() || mem.value.error == FetchError.AUTH)) return
+            if (manual && !schedule.manualAllowed()) return false
+            if (!manual && (!schedule.autoDue() || mem.value.error == FetchError.AUTH)) return true
         }
-        val key = secrets.get(SecretKey.CLAUDE_SESSION_KEY)
-        if (key == null) {
-            mem.update { it.copy(hasKey = false) }
-            return
-        }
-        if (!settings.claudeEnabled.first()) return
+        // get() is null for "no key" and for a transient Keystore failure. Never treat it as a
+        // disconnect (disconnect() does that explicitly); just try again on the next poll.
+        val key = secrets.get(SecretKey.CLAUDE_SESSION_KEY) ?: return true
+        if (mem.value.hasKey != true) mem.update { it.copy(hasKey = true) }
+        if (!settings.claudeEnabled.first()) return true
         if (!isValidSessionKey(key)) { // corrupt stored key: ask for a new one instead of crashing
             mem.update { it.copy(error = FetchError.AUTH) }
-            return
+            return true
         }
 
         _refreshing.value = true
@@ -118,6 +121,7 @@ internal class ClaudeRepository @Inject internal constructor(
         } finally {
             _refreshing.value = false
         }
+        true
     }
 
     /** Returns null on success. */
@@ -127,7 +131,14 @@ internal class ClaudeRepository @Inject internal constructor(
             loadOrgs(key)?.let { return it }
             org = settings.claudeOrgUuid.first() ?: return FetchError.UNAVAILABLE
         }
-        return when (val r = api.usage(key, org)) {
+        var result = api.usage(key, org)
+        if (result is ApiResult.Err && (result.code == 403 || result.code == 404)) {
+            // The saved org may be gone (left a team, plan change): reload the list and retry once.
+            loadOrgs(key)?.let { return it }
+            val fresh = settings.claudeOrgUuid.first()
+            if (fresh != null && fresh != org) result = api.usage(key, fresh)
+        }
+        return when (val r = result) {
             is ApiResult.Err -> r.error.also { PerchLog.w(TAG, "usage fetch failed: $it (HTTP ${r.code})") }
             is ApiResult.Ok -> {
                 val usage = parseUsage(r.body)
@@ -163,7 +174,9 @@ internal class ClaudeRepository @Inject internal constructor(
     /** For the settings picker; no-op if not connected. */
     internal suspend fun refreshOrgs() {
         val key = secrets.get(SecretKey.CLAUDE_SESSION_KEY) ?: return
-        loadOrgs(key)?.let { err -> if (err == FetchError.AUTH) mem.update { it.copy(error = err) } }
+        val err = loadOrgs(key)
+        if (err == FetchError.AUTH) mem.update { it.copy(error = err) }
+        else if (err == null && mem.value.error == FetchError.AUTH) mem.update { it.copy(error = null) } // key works again
     }
 
     internal suspend fun selectOrg(org: ClaudeOrg) {
@@ -174,10 +187,17 @@ internal class ClaudeRepository @Inject internal constructor(
         scope.launch { refresh(force = true) }
     }
 
-    /** Accepts the raw cookie value or a pasted "sessionKey=..." pair. Returns false if blank or not a plausible key. */
-    suspend fun connect(raw: String): Boolean {
-        val key = normalizeSessionKey(raw) ?: return false
-        secrets.put(SecretKey.CLAUDE_SESSION_KEY, key)
+    /** Accepts the raw cookie value, a "sessionKey=..." pair or a whole cookie string. */
+    suspend fun connect(raw: String): ConnectResult {
+        val key = normalizeSessionKey(raw) ?: return ConnectResult.INVALID
+        try {
+            secrets.put(SecretKey.CLAUDE_SESSION_KEY, key)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            PerchLog.w(TAG, "saving the key failed: ${e.javaClass.simpleName}") // never log the key
+            return ConnectResult.STORE_FAILED
+        }
         settings.setClaudeOrgUuid(null)
         settings.setClaudePlanName(null)
         dropUsage()
@@ -185,7 +205,7 @@ internal class ClaudeRepository @Inject internal constructor(
         settings.setClaudeEnabled(true)
         PerchLog.i(TAG, "connected")
         scope.launch { refresh(force = true) }
-        return true
+        return ConnectResult.OK
     }
 
     /** Clears the key, org settings and cache. WebView cookies are cleared by the caller (main thread). */

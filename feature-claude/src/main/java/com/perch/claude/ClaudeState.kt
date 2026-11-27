@@ -16,7 +16,13 @@ internal data class CachedUsage(val usage: Usage, val fetchedAt: Long)
 sealed interface ClaudeUiState {
     data object Loading : ClaudeUiState
     data object NotConnected : ClaudeUiState
+
+    /** Connected but "Show Claude usage" is off. */
+    data object Disabled : ClaudeUiState
     data object Reconnect : ClaudeUiState
+
+    /** The key was refused before it ever worked: likely a wrong or truncated paste. */
+    data object KeyRejected : ClaudeUiState
     data object Unavailable : ClaudeUiState
 
     /** [problem] is set when the latest refresh failed but an older good result is still shown. */
@@ -43,8 +49,9 @@ internal fun deriveState(
     now: Long,
 ): ClaudeUiState = when {
     hasKey == null -> ClaudeUiState.Loading
-    !hasKey || !enabled -> ClaudeUiState.NotConnected
-    error == FetchError.AUTH -> ClaudeUiState.Reconnect
+    !hasKey -> ClaudeUiState.NotConnected
+    !enabled -> ClaudeUiState.Disabled
+    error == FetchError.AUTH -> if (cached == null) ClaudeUiState.KeyRejected else ClaudeUiState.Reconnect
     cached == null -> if (error != null) ClaudeUiState.Unavailable else ClaudeUiState.Loading
     else -> ClaudeUiState.Shown(
         usage = cached.usage,
@@ -62,7 +69,7 @@ internal fun deriveState(
 
 /**
  * When the next fetch may run. Auto: every 5 min after the last attempt, or exponential backoff
- * (2, 4, 8 ... 60 min) after failures. Manual: at most once per minute. Nothing ever runs faster
+ * (2, 4, 8, 15 min, capped) after failures. Manual: at most once per minute. Nothing ever runs faster
  * than once per minute.
  */
 internal class FetchSchedule(private val clock: () -> Long) {
@@ -80,6 +87,15 @@ internal class FetchSchedule(private val clock: () -> Long) {
 
     fun manualAllowed(): Boolean = lastAttemptAt?.let { clock() - it >= FLOOR_MS } ?: true
 
+    /** Page became visible: drop the backoff so a fetch runs now, unless one ran in the last minute. */
+    fun resumed() {
+        val last = lastAttemptAt ?: return
+        if (failures > 0 && clock() - last >= FLOOR_MS) {
+            failures = 0
+            lastAttemptAt = last - POLL_MS
+        }
+    }
+
     fun record(success: Boolean) {
         lastAttemptAt = clock()
         failures = if (success) 0 else failures + 1
@@ -94,7 +110,7 @@ internal class FetchSchedule(private val clock: () -> Long) {
     companion object {
         const val FLOOR_MS = 60_000L
         const val POLL_MS = 5 * 60_000L
-        const val MAX_BACKOFF_MS = 60 * 60_000L
+        const val MAX_BACKOFF_MS = 15 * 60_000L
 
         fun backoffMs(failures: Int): Long =
             (FLOOR_MS shl failures.coerceIn(1, 6)).coerceAtMost(MAX_BACKOFF_MS)

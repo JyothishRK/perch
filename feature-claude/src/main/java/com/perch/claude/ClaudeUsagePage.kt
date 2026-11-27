@@ -1,6 +1,6 @@
 package com.perch.claude
 
-import android.text.format.DateFormat
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -29,6 +29,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -36,6 +39,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.perch.core.time.rememberIs24Hour
+import com.perch.core.time.timePattern
 import com.perch.core.ui.NumeralStyle
 import com.perch.core.ui.PageScaffold
 import java.time.Instant
@@ -54,21 +59,27 @@ fun ClaudeUsagePage(onOpenSettings: (() -> Unit)? = null) {
     val state by vm.state.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
 
+    val context = LocalContext.current
+    val refresh = { vm.refresh { Toast.makeText(context, "Already up to date. Perch refreshes at most once a minute.", Toast.LENGTH_SHORT).show() }; Unit }
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(owner) { owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { vm.pollWhileVisible() } }
 
     PageScaffold(showCornerClock = true) {
-        PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refresh() }, modifier = Modifier.fillMaxSize()) {
+        PullToRefreshBox(isRefreshing = refreshing, onRefresh = refresh, modifier = Modifier.fillMaxSize()) {
             // Scrollable so the pull gesture reaches PullToRefreshBox.
             Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 when (val s = state) {
                     ClaudeUiState.Loading -> Message("Loading usage…")
                     ClaudeUiState.NotConnected ->
                         Message("Connect Claude", "Paste your claude.ai session key in Settings.", settingsLink = true, onOpenSettings)
+                    ClaudeUiState.Disabled ->
+                        Message("Claude usage is off", "Turn on \"Show Claude usage\" in Settings.", settingsLink = true, onOpenSettings)
+                    ClaudeUiState.KeyRejected ->
+                        Message("Claude didn't accept this key", "Paste the sessionKey again in Settings. Check that it is complete.", settingsLink = true, onOpenSettings)
                     ClaudeUiState.Reconnect ->
                         Message("Reconnect Claude", "Your Claude session has expired.", settingsLink = true, onOpenSettings)
                     ClaudeUiState.Unavailable -> Message("Usage unavailable", "claude.ai didn't return usage. Pull to retry.")
-                    is ClaudeUiState.Shown -> UsageView(s, onTap = { vm.refresh() }, onLongPress = onOpenSettings)
+                    is ClaudeUiState.Shown -> UsageView(s, onTap = refresh, onLongPress = onOpenSettings)
                 }
             }
         }
@@ -135,10 +146,14 @@ private fun WindowColumn(label: String, w: UsageWindow, stale: Boolean, now: Lon
     val grey = stale || (w.resetsAt?.let { it.toEpochMilli() <= now } == true)
     val color = if (grey) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onBackground
     val bar = if (grey) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.secondary
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(label, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("${w.percent.roundToInt()}%", style = NumeralStyle.copy(fontSize = 96.sp, lineHeight = 100.sp), color = color)
-        Box(Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surface)) {
+        Box(
+            Modifier.fillMaxWidth().height(12.dp)
+                .semantics { progressBarRangeInfo = ProgressBarRangeInfo(w.percent.toFloat(), 0f..100f) }
+                .clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surface),
+        ) {
             Box(Modifier.fillMaxHeight().fillMaxWidth((w.percent / 100).toFloat()).background(bar))
         }
         reset?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -164,7 +179,7 @@ private fun resetLabel(resetsAt: Instant?, now: Long, weekly: Boolean): String? 
     val left = resetsAt.toEpochMilli() - now
     if (left <= 0) return "Reset due, refresh pending"
     if (!weekly) return "Resets in ${durationLabel(left)}"
-    val pattern = if (DateFormat.is24HourFormat(LocalContext.current)) "EEE HH:mm" else "EEE h:mm a"
+    val pattern = "EEE " + timePattern(rememberIs24Hour(), amPm = true)
     return "Resets ${DateTimeFormatter.ofPattern(pattern).format(resetsAt.atZone(ZoneId.systemDefault()))}"
 }
 

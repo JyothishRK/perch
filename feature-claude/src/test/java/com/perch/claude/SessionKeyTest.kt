@@ -10,6 +10,11 @@ class SessionKeyTest {
         assertEquals("sk-abc", normalizeSessionKey("“sk-abc”"))
     }
 
+    @Test fun fullCookieString() {
+        assertEquals("sk-abc", normalizeSessionKey("Cookie: a=1; sessionKey=sk-abc; b=2"))
+        assertEquals("sk-abc", normalizeSessionKey("lastActiveOrg=x; sessionKey=\"sk-abc\""))
+    }
+
     @Test fun rejectsBadChars() {
         assertNull(normalizeSessionKey(""))
         assertNull(normalizeSessionKey("sk-a​bc"))
