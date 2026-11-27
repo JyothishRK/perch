@@ -50,6 +50,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.perch.core.log.PerchLog
 import kotlinx.coroutines.delay
 import java.net.URI
 
@@ -270,7 +271,7 @@ private fun LoginDialog(onKey: (String, onFail: () -> Unit) -> Unit, onUsePasteK
                     WebView(ctx).apply {
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
-                        CookieManager.getInstance().setAcceptCookie(true)
+                        webViewCall { CookieManager.getInstance().setAcceptCookie(true) }
                         webViewClient = object : WebViewClient() {
                             // false = load here; true = drop it. Never hand off to another app or site.
                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -334,16 +335,25 @@ private fun LoginDialog(onKey: (String, onFail: () -> Unit) -> Unit, onUsePasteK
 private const val CLAUDE_URL = "https://claude.ai"
 private val CLAUDE_COOKIE_URLS = listOf(CLAUDE_URL, "https://www.claude.ai")
 
-/** Wipes everything the login WebView keeps on disk: cookies (incl. sessionKey), web storage, cache. */
+/**
+ * Wipes everything the login WebView keeps on disk: cookies (incl. sessionKey), web storage, cache.
+ * CookieManager and WebStorage throw while the WebView package is updating, so each step is guarded.
+ */
 private fun clearWebLogin(view: WebView?) {
-    CookieManager.getInstance().apply { removeAllCookies(null); flush() }
-    WebStorage.getInstance().deleteAllData()
-    view?.clearCache(true)
+    webViewCall { CookieManager.getInstance().apply { removeAllCookies(null); flush() } }
+    webViewCall { WebStorage.getInstance().deleteAllData() }
+    webViewCall { view?.clearCache(true) }
 }
 
-private fun readSessionKey(): String? = CookieManager.getInstance().let { cm ->
+// Polled every second, so a failure is not logged here.
+private fun readSessionKey(): String? = runCatching {
+    val cm = CookieManager.getInstance()
     CLAUDE_COOKIE_URLS.firstNotNullOfOrNull { sessionKeyFrom(cm.getCookie(it)) }
-}
+}.getOrNull()
+
+private fun <T> webViewCall(block: () -> T): T? = runCatching(block)
+    .onFailure { PerchLog.w("Claude", "WebView call failed: ${it.javaClass.simpleName}") }
+    .getOrNull()
 
 /** Extracts sessionKey from a "a=1; sessionKey=...; b=2" cookie header string. */
 internal fun sessionKeyFrom(cookies: String?): String? = cookies?.split(';')

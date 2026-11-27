@@ -3,6 +3,7 @@ package com.perch.claude
 import android.webkit.CookieManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.perch.core.log.PerchLog
 import com.perch.core.settings.SettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
@@ -47,9 +48,12 @@ internal class ClaudeViewModel @Inject constructor(
 
     fun disconnect() = viewModelScope.launch {
         repo.disconnect()
-        CookieManager.getInstance().run {
-            removeAllCookies(null)
-            flush()
-        }
+        // CookieManager throws while the WebView package is updating; the key itself is already gone.
+        runCatching {
+            CookieManager.getInstance().run {
+                removeAllCookies(null)
+                flush()
+            }
+        }.onFailure { PerchLog.w("Claude", "clearing WebView cookies failed: ${it.javaClass.simpleName}") }
     }
 }
