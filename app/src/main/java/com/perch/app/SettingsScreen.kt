@@ -4,7 +4,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
-import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -56,6 +55,8 @@ import com.perch.app.settings.SettingsState
 import com.perch.app.settings.SettingsViewModel
 import com.perch.claude.ClaudeSettingsSection
 import com.perch.core.log.PerchLog
+import com.perch.core.time.rememberIs24Hour
+import com.perch.core.time.rememberTimeFormatter
 import com.perch.core.ui.PageScaffold
 import com.perch.core.ui.alarmSoundTitle
 import com.perch.core.ui.perchSwitchColors
@@ -137,8 +138,9 @@ private enum class NightEdit { START, END }
 
 @Composable
 private fun NightDimSection(state: SettingsState, vm: SettingsViewModel) {
-    val context = LocalContext.current
     var editing by remember { mutableStateOf<NightEdit?>(null) }
+    val is24 = rememberIs24Hour()
+    val fmt = rememberTimeFormatter(amPm = true)
 
     SettingsSection("Night dimming") {
         Row(
@@ -153,15 +155,15 @@ private fun NightDimSection(state: SettingsState, vm: SettingsViewModel) {
                 colors = perchSwitchColors(),
             )
         }
-        SettingRow("Dim from", state.nightStart.hhmm(), enabled = state.nightDimEnabled) { editing = NightEdit.START }
-        SettingRow("Dim until", state.nightEnd.hhmm(), enabled = state.nightDimEnabled) { editing = NightEdit.END }
+        SettingRow("Dim from", fmt.format(state.nightStart), enabled = state.nightDimEnabled) { editing = NightEdit.START }
+        SettingRow("Dim until", fmt.format(state.nightEnd), enabled = state.nightDimEnabled) { editing = NightEdit.END }
     }
 
     editing?.let { which ->
         TimeDialog(
             title = if (which == NightEdit.START) "Dim from" else "Dim until",
             initial = if (which == NightEdit.START) state.nightStart else state.nightEnd,
-            is24Hour = DateFormat.is24HourFormat(context),
+            is24Hour = is24,
             onDismiss = { editing = null },
             onConfirm = { time ->
                 if (which == NightEdit.START) vm.setNightStart(time) else vm.setNightEnd(time)
@@ -191,8 +193,6 @@ private fun TimeDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
-
-private fun LocalTime.hhmm(): String = "%02d:%02d".format(hour, minute)
 
 @Composable
 private fun BatterySection() {
