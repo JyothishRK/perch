@@ -253,14 +253,63 @@ private fun TimeDialog(
     )
 }
 
+/** D6: the owner has not chosen a privacy policy URL yet. The "Privacy policy" row appears once this is set. */
+private const val PRIVACY_POLICY_URL = ""
+
 @Composable
 private fun AboutSection() {
     val context = LocalContext.current
-    val version = remember {
-        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
+    val version by produceState("…") {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val info = context.packageManager.getPackageInfo(context.packageName, 0)
+                "${info.versionName} (${info.longVersionCode})"
+            }.getOrNull() ?: "?"
+        }
     }
-    SettingsSection("About") { SettingRow("Version", version, onClick = null) }
+    var showLicences by rememberSaveable { mutableStateOf(false) }
+
+    SettingsSection("About & privacy") {
+        SettingRow("Version", version, onClick = null)
+        SettingRow("Open-source licences", "View", onClick = { showLicences = true })
+        if (PRIVACY_POLICY_URL.isNotBlank()) SettingRow("Privacy policy", "Open") {
+            startFirst(context, Intent(Intent.ACTION_VIEW, PRIVACY_POLICY_URL.toUri()))
+        }
+        Text(
+            "Perch is not affiliated with Apple or Anthropic.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    if (showLicences) LicencesDialog(onDismiss = { showLicences = false })
 }
+
+@Composable
+private fun LicencesDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val text by produceState("…") {
+        value = withContext(Dispatchers.IO) {
+            LICENCE_FILES.joinToString("\n\n") { name ->
+                runCatching { context.assets.open("licenses/$name").bufferedReader().use { it.readText() } }
+                    .getOrElse { "($name is missing)" }
+            }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Open-source licences") },
+        text = {
+            Text(
+                text,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+            )
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
+}
+
+private val LICENCE_FILES = listOf("THIRD_PARTY_NOTICES.txt", "OFL.txt")
 
 /**
  * C1: everything that can stop an alarm, each with a live status and a button to the right screen.
