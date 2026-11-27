@@ -11,6 +11,7 @@ android {
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig { minSdk = 29 }
     buildFeatures { compose = true }
+    testOptions.unitTests.isIncludeAndroidResources = true // Robolectric (T-01..T-03, T-20)
 }
 
 kotlin { jvmToolchain(21) }
@@ -30,4 +31,9 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.turbine)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.androidx.test.ext.junit)
+    //noinspection UseTomlInstead
+    testImplementation("org.robolectric:robolectric:4.16.1") // TODO move to catalog
+    //noinspection UseTomlInstead
+    testImplementation("androidx.test:core:1.7.0") // TODO move to catalog
 }
