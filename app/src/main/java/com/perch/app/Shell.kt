@@ -39,6 +39,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -136,6 +138,8 @@ fun PerchShell(
 private fun Pager(state: PagerState, onLongPress: () -> Unit) {
     HorizontalPager(
         state = state,
+        // Keep the neighbours composed so a swipe never starts on a blank page. Polling is gated on PageVisibility, not composition.
+        beyondViewportPageCount = 1,
         modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onLongPress = { onLongPress() }) },
     ) { index ->
         when (Page.entries[index]) {
@@ -150,7 +154,10 @@ private fun Pager(state: PagerState, onLongPress: () -> Unit) {
 
 @Composable
 private fun PageDots(state: PagerState, modifier: Modifier) {
-    Row(modifier, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+    Row(
+        modifier.clearAndSetSemantics { contentDescription = "Page ${state.currentPage + 1} of ${Page.entries.size}" },
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+    ) {
         repeat(Page.entries.size) { i ->
             val active = state.targetPage == i
             val w by animateDpAsState(if (active) 28.dp else 8.dp, label = "dotW")
