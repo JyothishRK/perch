@@ -61,7 +61,8 @@ class PhotoViewModel @Inject constructor(
     val google: GooglePhotosRepository,
     private val privacy: PhotoPrivacy,
 ) : ViewModel() {
-    val hidden: StateFlow<Boolean> = privacy.hidden
+    /** null until the saved setting is read: show nothing yet. */
+    val hidden: StateFlow<Boolean?> = privacy.hidden
     private val _state = MutableStateFlow<PhotoUiState>(PhotoUiState.Loading)
     val state: StateFlow<PhotoUiState> = _state.asStateFlow()
 
@@ -74,7 +75,7 @@ class PhotoViewModel @Inject constructor(
 
     // Rotation runs only while this page is the one on screen (neighbours stay composed), the app is resumed,
     // and photos aren't hidden.
-    private val active = combine(visibility.isVisible(Page.PHOTOS), resumed, privacy.hidden) { v, r, h -> v && r && !h }
+    private val active = combine(visibility.isVisible(Page.PHOTOS), resumed, privacy.hidden) { v, r, h -> v && r && h == false }
         .distinctUntilChanged()
 
     init {

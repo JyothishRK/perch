@@ -69,12 +69,16 @@ fun PhotoFramePage(vm: PhotoViewModel = hiltViewModel(), onLongPress: (() -> Uni
     val hidden by vm.hidden.collectAsStateWithLifecycle()
 
     PageScaffold(showCornerClock = false) {
-        if (hidden) HiddenTile(vm) else when (val s = state) {
-            PhotoUiState.Loading -> Loading()
-            is PhotoUiState.Empty -> if (s.google) GoogleEmptyTile(vm.google) else EmptyTile(s.noPermission, vm)
-            is PhotoUiState.Showing -> Frame(s.photo, vm, onLongPress)
+        when (hidden) {
+            null -> Unit // "Hide photos" not read yet: a blank page, never a photo
+            true -> HiddenTile(vm)
+            false -> when (val s = state) {
+                PhotoUiState.Loading -> Loading()
+                is PhotoUiState.Empty -> if (s.google) GoogleEmptyTile(vm.google) else EmptyTile(s.noPermission, vm)
+                is PhotoUiState.Showing -> Frame(s.photo, vm, onLongPress)
+            }
         }
-        if (hidden || state !is PhotoUiState.Empty) ClockPill(vm, Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 24.dp))
+        if (hidden != false || state !is PhotoUiState.Empty) ClockPill(vm, Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 24.dp))
     }
 }
 

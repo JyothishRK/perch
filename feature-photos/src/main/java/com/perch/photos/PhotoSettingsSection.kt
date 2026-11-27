@@ -105,7 +105,7 @@ fun PhotoSettingsSection(vm: PhotoSettingsViewModel = hiltViewModel()) {
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Hide photos (shows a plain tile)")
-            Switch(hidden, vm.privacy::setHidden)
+            Switch(hidden == true, vm.privacy::setHidden, enabled = hidden != null)
         }
     }
 }
