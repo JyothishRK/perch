@@ -32,8 +32,6 @@ dependencies {
     testImplementation(libs.turbine)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.androidx.test.ext.junit)
-    //noinspection UseTomlInstead
-    testImplementation("org.robolectric:robolectric:4.16.1") // TODO move to catalog
-    //noinspection UseTomlInstead
-    testImplementation("androidx.test:core:1.7.0") // TODO move to catalog
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
 }

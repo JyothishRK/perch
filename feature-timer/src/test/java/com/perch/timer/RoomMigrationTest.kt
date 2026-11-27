@@ -11,8 +11,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
- * T-20: old databases are built with raw SQL (the exported 2.json, and 2.json minus `snooze` and `endElapsed`-era columns
- * for v1; 1.json was never exported), then opened through Room with the real migrations. Room validates the result
+ * T-20: v1 and v2 databases are built with raw SQL (v2 from the exported 2.json; v1 by hand, since 1.json was never
+ * exported), then opened through Room with the real migrations. Room validates the result
  * against the v3 schema on open, so a wrong column type or default fails here.
  */
 @RunWith(RobolectricTestRunner::class)
