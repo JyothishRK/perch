@@ -107,3 +107,10 @@ no new lint issues. Unsigned release APK 4.6 MB.
 Known leftovers: Compose has no `noPersonalizedLearning` flag (password keyboard type used instead); the
 pasted magic link isn't cleared from the clipboard; N9 (second ring can release the new ring's wakelock,
 low risk); `index.json` for Google Photos stays plaintext (ids, dates, filenames only).
+
+## Phase 3, part 1: logic tests (2026-11-28)
+
+T-01–T-03 (Robolectric: `AlarmSchedulerRescheduleTest`, `AlarmSchedulerFireTest`, `ReceiversTest`) and T-20
+(`RoomMigrationTest`, v1→v3 and v2→v3 via raw SQL plus the real migrations): 33 new tests. Gate green,
+**168 unit tests**, 0 failures. Still to do after Phase 2.5: T-21–T-24 Compose UI tests and the
+baseline profile / Macrobenchmark (need the phone).
