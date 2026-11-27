@@ -56,7 +56,7 @@ class RingingActivity : ComponentActivity() {
                 val time by produceState(LocalTime.now().format(fmt), fmt) {
                     while (true) {
                         value = LocalTime.now().format(fmt)
-                        delay(1000)
+                        delay(msToNextMinute(System.currentTimeMillis())) // PF-12: it shows minutes only
                     }
                 }
                 // M13 / AX-01: label and time scroll if they don't fit (largest font plus display size);

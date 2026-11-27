@@ -89,3 +89,6 @@ const val FIRE_SLACK_MS = 60_000L
  */
 fun isAlreadyHandledFire(nextAt: Long?, nowMs: Long, slackMs: Long = FIRE_SLACK_MS): Boolean =
     nextAt != null && nextAt > nowMs + slackMs
+
+/** Ms until the next whole wall-clock minute (time-zone offsets are whole minutes). Never 0, so a loop can't spin. */
+fun msToNextMinute(nowMs: Long): Long = 60_000 - Math.floorMod(nowMs, 60_000L)
