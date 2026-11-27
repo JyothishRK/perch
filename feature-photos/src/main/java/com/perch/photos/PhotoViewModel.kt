@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -75,6 +76,8 @@ class PhotoViewModel @Inject constructor(
     private val _state = MutableStateFlow<PhotoUiState>(PhotoUiState.Loading)
     val state: StateFlow<PhotoUiState> = _state.asStateFlow()
 
+    /** This page is the one on screen (neighbours stay composed): only then may the spinner animate. */
+    val onScreen: Flow<Boolean> = visibility.isVisible(Page.PHOTOS)
     private val resumed = MutableStateFlow(false)
     private val reload = MutableStateFlow(0)
     private val tick = MutableStateFlow(0)

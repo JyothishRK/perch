@@ -69,15 +69,16 @@ fun PhotoFramePage(vm: PhotoViewModel = hiltViewModel(), onLongPress: (() -> Uni
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { vm.setResumed(false) }
     val state by vm.state.collectAsStateWithLifecycle()
     val hidden by vm.hidden.collectAsStateWithLifecycle()
+    val onScreen by vm.onScreen.collectAsStateWithLifecycle(false)
 
     PageScaffold(showCornerClock = false) {
         when (hidden) {
             null -> Unit // "Hide photos" not read yet: a blank page, never a photo
             true -> HiddenTile(vm)
             false -> when (val s = state) {
-                PhotoUiState.Loading -> Loading()
+                PhotoUiState.Loading -> Loading(onScreen)
                 is PhotoUiState.Empty -> if (s.google) GoogleEmptyTile(vm.google) else EmptyTile(s.noPermission, vm)
-                is PhotoUiState.Showing -> Frame(s.photo, vm, onLongPress)
+                is PhotoUiState.Showing -> Frame(s.photo, vm, onScreen, onLongPress)
             }
         }
         if (hidden != false || state !is PhotoUiState.Empty) ClockPill(vm, Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 24.dp))
@@ -85,7 +86,7 @@ fun PhotoFramePage(vm: PhotoViewModel = hiltViewModel(), onLongPress: (() -> Uni
 }
 
 @Composable
-private fun Frame(photo: Photo, vm: PhotoViewModel, onLongPress: (() -> Unit)?) {
+private fun Frame(photo: Photo, vm: PhotoViewModel, onScreen: Boolean, onLongPress: (() -> Unit)?) {
     val context = LocalContext.current
     val loader = remember { photoImageLoader(context) }
     // Preload the next photo with the exact request AsyncImage uses (memory-cache hit), so the cross-fade never
@@ -112,7 +113,7 @@ private fun Frame(photo: Photo, vm: PhotoViewModel, onLongPress: (() -> Unit)?) 
             },
     ) {
         Crossfade(shown, animationSpec = tween(1000), label = "photo") { p ->
-            if (p == null) Loading() else AsyncImage(model = remember(p) { photoRequest(context, p) }, contentDescription = null, imageLoader = loader, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            if (p == null) Loading(onScreen) else AsyncImage(model = remember(p) { photoRequest(context, p) }, contentDescription = null, imageLoader = loader, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
         if (overlay) {
             val caption = listOfNotNull(photo.album.ifEmpty { null }, photo.dateTaken?.let(::formatDate), photo.place).joinToString(" · ")
@@ -196,11 +197,11 @@ private fun ClockPill(vm: PhotoViewModel, modifier: Modifier) {
     )
 }
 
-/** A quiet spinner instead of a black screen while the first photo loads. */
+/** A quiet spinner instead of a black screen while the first photo loads; off-screen it isn't drawn, so its infinite animation stops. */
 @Composable
-private fun Loading() {
+private fun Loading(onScreen: Boolean) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(Modifier.size(32.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, strokeWidth = 3.dp)
+        if (onScreen) CircularProgressIndicator(Modifier.size(32.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, strokeWidth = 3.dp)
     }
 }
 
