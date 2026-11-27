@@ -35,6 +35,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.perch.claude.ClaudeUsagePage
 import com.perch.clock.ClockPage
@@ -59,6 +61,13 @@ fun PerchShell(
 ) {
     val pagerState = rememberPagerState(initialPage = initialPage.coerceIn(0, Page.entries.lastIndex)) { Page.entries.size }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    // Back on the pager returns to the Clock; on the Clock it is swallowed (a desk display never exits). Q3.
+    // Settings registers its own BackHandler later, so it wins while open.
+    BackHandler(enabled = !showSettings) {
+        if (pagerState.currentPage != Page.CLOCK.ordinal) scope.launch { pagerState.animateScrollToPage(Page.CLOCK.ordinal) }
+    }
 
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.currentPage }.collect {
