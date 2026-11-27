@@ -1,6 +1,5 @@
 package com.perch.core.ui
 
-import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -12,25 +11,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.perch.core.time.ClockTicker
-import dagger.hilt.EntryPoint
-import dagger.hilt.InstallIn
-import dagger.hilt.android.EntryPointAccessors
-import dagger.hilt.components.SingletonComponent
-import java.time.format.DateTimeFormatter
-
-@EntryPoint
-@InstallIn(SingletonComponent::class)
-internal interface PageScaffoldEntryPoint {
-    fun clockTicker(): ClockTicker
-}
+import com.perch.core.time.rememberClockTicker
+import com.perch.core.time.rememberTimeFormatter
 
 /** Full-screen page container. Pages 2-5 pass showCornerClock = true. */
 @Composable
@@ -48,12 +35,8 @@ fun PageScaffold(
 
 @Composable
 private fun CornerClock(modifier: Modifier) {
-    val context = LocalContext.current
-    val ticker = remember {
-        EntryPointAccessors.fromApplication(context.applicationContext, PageScaffoldEntryPoint::class.java).clockTicker()
-    }
-    val now by ticker.now.collectAsStateWithLifecycle()
-    val formatter = remember { DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm") }
+    val now by rememberClockTicker().now.collectAsStateWithLifecycle()
+    val formatter = rememberTimeFormatter()
     Text(
         text = now.format(formatter),
         style = NumeralStyle.copy(fontSize = 28.sp),

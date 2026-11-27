@@ -19,12 +19,16 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -47,7 +51,7 @@ internal suspend fun SettingsRepository.saveFolder(context: Context, uri: Uri) {
     setPhotoFolderUri(uri.toString())
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 @HiltViewModel
 class PhotoViewModel @Inject constructor(
     @ApplicationContext private val app: Context,
@@ -55,7 +59,9 @@ class PhotoViewModel @Inject constructor(
     visibility: PageVisibility,
     val clock: ClockTicker,
     val google: GooglePhotosRepository,
+    private val privacy: PhotoPrivacy,
 ) : ViewModel() {
+    val hidden: StateFlow<Boolean> = privacy.hidden
     private val _state = MutableStateFlow<PhotoUiState>(PhotoUiState.Loading)
     val state: StateFlow<PhotoUiState> = _state.asStateFlow()
 
@@ -66,12 +72,17 @@ class PhotoViewModel @Inject constructor(
     private var rotation: PhotoRotation? = null
     private var lastKey: Triple<Boolean, String?, Boolean>? = null
 
-    private val active = combine(visibility.isVisible(Page.PHOTOS), resumed) { a, b -> a && b }.distinctUntilChanged()
+    // Rotation runs only while this page is the one on screen (neighbours stay composed), the app is resumed,
+    // and photos aren't hidden.
+    private val active = combine(visibility.isVisible(Page.PHOTOS), resumed, privacy.hidden) { v, r, h -> v && r && !h }
+        .distinctUntilChanged()
 
     init {
         viewModelScope.launch {
-            // google.library changes as an import lands photos; only the Google source listens to it.
-            val library = settings.photoSource.flatMapLatest { if (it == PhotoSource.AMBIENT) google.library else flowOf(null) }
+            // google.library changes as an import lands photos; only the Google source listens to it, and only
+            // every few seconds (debounced) so a running import doesn't re-list the folder over and over.
+            val imports = google.library.drop(1).debounce(LIBRARY_DEBOUNCE_MS).onStart { emit(google.library.value) }
+            val library = settings.photoSource.flatMapLatest { if (it == PhotoSource.AMBIENT) imports else flowOf(null) }
             combine(settings.photoSource, settings.photoFolderUri, settings.photoShuffle, reload, library) { src, uri, shuffle, _, _ ->
                 Triple(src == PhotoSource.AMBIENT, uri, shuffle)
             }
@@ -94,9 +105,9 @@ class PhotoViewModel @Inject constructor(
                         _state.value = PhotoUiState.Empty(noPermission = false, google = fromGoogle)
                         return@collectLatest
                     }
-                    // An import only appends: keep the slideshow where it is and add the new photos to it.
+                    // An import only appends: keep the slideshow where it is and add any new photos to it.
                     val prev = rotation
-                    val grew = prev != null && key == lastKey && loaded.size > photos.size && loaded.subList(0, photos.size) == photos
+                    val grew = prev != null && key == lastKey && loaded.size >= photos.size && loaded.subList(0, photos.size) == photos
                     photos = loaded
                     lastKey = key
                     val r = if (grew) prev!!.also { it.grow(loaded.size) }
@@ -109,7 +120,14 @@ class PhotoViewModel @Inject constructor(
         }
     }
 
+    private companion object { const val LIBRARY_DEBOUNCE_MS = 3_000L }
+
     private fun show(i: Int?) { i?.let { _state.value = PhotoUiState.Showing(photos[it]) } }
+
+    private var broken = 0
+    fun onShown() { broken = 0 }
+    /** Skips a photo that won't load; false once a whole round failed, so the caller stops skipping. */
+    fun onBroken(): Boolean = (++broken < photos.size).also { if (it) next() }
 
     fun next() { rotation?.let { show(it.next()); tick.value++ } }
     fun previous() { rotation?.let { show(it.previous()); tick.value++ } }
@@ -119,5 +137,12 @@ class PhotoViewModel @Inject constructor(
         // Returning from system Settings after granting access: re-check.
         if (value && (_state.value as? PhotoUiState.Empty)?.noPermission == true) reload.value++
     }
+    fun setHidden(value: Boolean) = privacy.setHidden(value)
+    fun canRemove(photo: Photo): Boolean = google.owns(photo.uri)
+    fun remove(photo: Photo) {
+        val job = google.removePhoto(photo.uri) ?: return
+        viewModelScope.launch { job.join(); reload.value++ }
+    }
+    fun useGoogle() { viewModelScope.launch { settings.setPhotoSource(PhotoSource.AMBIENT) } }
     fun onFolderPicked(uri: Uri) { viewModelScope.launch { settings.saveFolder(app, uri) } }
 }

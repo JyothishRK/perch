@@ -2,23 +2,35 @@ package com.perch.core.settings
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 import java.time.LocalTime
 import javax.inject.Inject
 import javax.inject.Singleton
 
 enum class PhotoSource { LOCAL_FOLDER, AMBIENT }
 
-private val Context.settingsDataStore by preferencesDataStore("settings")
+/** When the app keeps the screen awake while it is in front. */
+enum class KeepScreenOn { ALWAYS, WHEN_CHARGING }
+
+// A corrupt file would otherwise throw on every read and crash-loop the app: start from defaults instead.
+private val Context.settingsDataStore by preferencesDataStore(
+    "settings",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 /** All non-secret app settings. Secrets go in [com.perch.core.secret.SecretStore]. */
 @Singleton
@@ -38,9 +50,15 @@ class SettingsRepository internal constructor(private val store: DataStore<Prefe
         val nightDimEnabled = booleanPreferencesKey("night_dim_enabled")
         val claudeOrgUuid = stringPreferencesKey("claude_org_uuid")
         val claudePlanName = stringPreferencesKey("claude_plan_name")
+        val keepScreenOn = stringPreferencesKey("keep_screen_on")
+        val nightBrightness = floatPreferencesKey("night_brightness")
     }
 
-    private fun <T> read(f: (Preferences) -> T): Flow<T> = store.data.map(f).distinctUntilChanged()
+    private fun <T> read(f: (Preferences) -> T): Flow<T> =
+        store.data
+            .catch { if (it is IOException) emit(emptyPreferences()) else throw it } // unreadable: use defaults
+            .map(f)
+            .distinctUntilChanged()
     private suspend fun <T> write(key: Preferences.Key<T>, value: T?) {
         store.edit { if (value == null) it.remove(key) else it[key] = value }
     }
@@ -78,13 +96,24 @@ class SettingsRepository internal constructor(private val store: DataStore<Prefe
     val nightDimEnabled: Flow<Boolean> = read { it[K.nightDimEnabled] ?: true }
     suspend fun setNightDimEnabled(value: Boolean) = write(K.nightDimEnabled, value)
 
+    /** Window brightness (0..1) while night dimming is on. */
+    val nightBrightness: Flow<Float> =
+        read { (it[K.nightBrightness] ?: DEFAULT_NIGHT_BRIGHTNESS).coerceIn(NIGHT_BRIGHTNESS_RANGE) }
+    suspend fun setNightBrightness(value: Float) = write(K.nightBrightness, value.coerceIn(NIGHT_BRIGHTNESS_RANGE))
+
     val claudeOrgUuid: Flow<String?> = read { it[K.claudeOrgUuid] }
     suspend fun setClaudeOrgUuid(value: String?) = write(K.claudeOrgUuid, value)
 
     val claudePlanName: Flow<String?> = read { it[K.claudePlanName] }
     suspend fun setClaudePlanName(value: String?) = write(K.claudePlanName, value)
 
+    val keepScreenOn: Flow<KeepScreenOn> =
+        read { p -> KeepScreenOn.entries.firstOrNull { it.name == p[K.keepScreenOn] } ?: KeepScreenOn.WHEN_CHARGING }
+    suspend fun setKeepScreenOn(value: KeepScreenOn) = write(K.keepScreenOn, value.name)
+
     companion object {
         val PHOTO_INTERVAL_RANGE = 10..600
+        const val DEFAULT_NIGHT_BRIGHTNESS = 0.05f
+        val NIGHT_BRIGHTNESS_RANGE = 0.01f..0.3f
     }
 }

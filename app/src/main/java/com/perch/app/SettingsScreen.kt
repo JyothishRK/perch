@@ -1,15 +1,17 @@
 package com.perch.app
 
+import android.content.Context
 import android.content.Intent
-import android.net.Uri
-import android.os.PowerManager
+import android.os.Build
+import androidx.core.net.toUri
 import android.provider.Settings
-import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,25 +19,32 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -44,39 +53,53 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.perch.app.settings.SettingsState
 import com.perch.app.settings.SettingsViewModel
 import com.perch.claude.ClaudeSettingsSection
 import com.perch.core.log.PerchLog
+import com.perch.core.settings.KeepScreenOn
+import com.perch.core.settings.SettingsRepository
+import com.perch.core.time.rememberIs24Hour
+import com.perch.core.time.rememberTimeFormatter
 import com.perch.core.ui.PageScaffold
 import com.perch.core.ui.alarmSoundTitle
 import com.perch.core.ui.perchSwitchColors
 import com.perch.core.ui.rememberAlarmSoundPicker
 import com.perch.photos.PhotoSettingsSection
+import com.perch.timer.Missing
+import com.perch.timer.isAggressiveOem
+import com.perch.timer.isOemStepConfirmed
+import com.perch.timer.missingPermissions
+import com.perch.timer.setOemStepConfirmed
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalTime
+import kotlin.math.roundToInt
 
 /** Opened by long-press, never a pager page. Landscape: one scrollable column, sections in order. */
 @Composable
-fun SettingsScreen(onClose: () -> Unit) {
+fun SettingsScreen(scrollToReliability: Boolean = false, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     val vm: SettingsViewModel = hiltViewModel()
     val state by vm.state.collectAsStateWithLifecycle()
 
     PageScaffold(showCornerClock = false) {
+        // Centred and capped so lines stay readable on tablets.
         Column(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
+                .wrapContentWidth(Alignment.CenterHorizontally)
+                .widthIn(max = 760.dp)
                 .padding(horizontal = 24.dp, vertical = 16.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -88,9 +111,13 @@ fun SettingsScreen(onClose: () -> Unit) {
             SettingsSection("Claude") { ClaudeSettingsSection() }
             SettingsSection("Photos") { PhotoSettingsSection() }
             AlarmSoundSection(state.alarmSoundUri, onChange = vm::setAlarmSoundUri)
+            ScreenSection(state.keepScreenOn, vm::setKeepScreenOn)
             NightDimSection(state, vm)
-            BatterySection()
+            val reliability = remember { BringIntoViewRequester() }
+            Box(Modifier.bringIntoViewRequester(reliability)) { ReliabilitySection() }
+            LaunchedEffect(scrollToReliability) { if (scrollToReliability) reliability.bringIntoView() }
             LogsSection()
+            AboutSection()
         }
     }
 }
@@ -104,11 +131,11 @@ private fun SettingsSection(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun SettingRow(label: String, value: String, enabled: Boolean = true, onClick: () -> Unit) {
+private fun SettingRow(label: String, value: String, enabled: Boolean = true, onClick: (() -> Unit)?) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(enabled = enabled, onClick = onClick)
+            .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)
             .padding(vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
@@ -133,35 +160,67 @@ private fun AlarmSoundSection(uri: String?, onChange: (String?) -> Unit) {
     SettingRow("Alarm sound", title, onClick = pick)
 }
 
+@Composable
+private fun ScreenSection(mode: KeepScreenOn, onChange: (KeepScreenOn) -> Unit) {
+    SettingsSection("Screen") {
+        SettingRow(
+            "Keep screen on",
+            if (mode == KeepScreenOn.ALWAYS) "Always" else "Only while charging",
+        ) { onChange(if (mode == KeepScreenOn.ALWAYS) KeepScreenOn.WHEN_CHARGING else KeepScreenOn.ALWAYS) }
+    }
+}
+
 private enum class NightEdit { START, END }
 
 @Composable
 private fun NightDimSection(state: SettingsState, vm: SettingsViewModel) {
-    val context = LocalContext.current
     var editing by remember { mutableStateOf<NightEdit?>(null) }
+    val is24 = rememberIs24Hour()
+    val fmt = rememberTimeFormatter(amPm = true)
 
     SettingsSection("Night dimming") {
+        // The whole row is one switch for touch and TalkBack ("Dim at night, switch, on").
         Row(
-            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            Modifier.fillMaxWidth()
+                .toggleable(value = state.nightDimEnabled, role = Role.Switch, onValueChange = vm::setNightDimEnabled)
+                .padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("Dim at night", style = MaterialTheme.typography.bodyLarge)
-            Switch(
-                checked = state.nightDimEnabled,
-                onCheckedChange = { vm.setNightDimEnabled(it) },
-                colors = perchSwitchColors(),
+            Switch(checked = state.nightDimEnabled, onCheckedChange = null, colors = perchSwitchColors())
+        }
+        SettingRow("Dim from", fmt.format(state.nightStart), enabled = state.nightDimEnabled) { editing = NightEdit.START }
+        SettingRow("Dim until", fmt.format(state.nightEnd), enabled = state.nightDimEnabled) { editing = NightEdit.END }
+        if (state.nightDimEnabled && state.nightStart == state.nightEnd) {
+            Text(
+                "Start and end are the same time, so dimming never turns on.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.tertiary,
             )
         }
-        SettingRow("Dim from", state.nightStart.hhmm(), enabled = state.nightDimEnabled) { editing = NightEdit.START }
-        SettingRow("Dim until", state.nightEnd.hhmm(), enabled = state.nightDimEnabled) { editing = NightEdit.END }
+        // Local while dragging; saved once on release so DataStore isn't written on every frame.
+        var level by remember(state.nightBrightness) { mutableFloatStateOf(state.nightBrightness) }
+        Text(
+            "Night brightness  ${(level * 100).roundToInt()}%",
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (state.nightDimEnabled) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Slider(
+            value = level,
+            onValueChange = { level = it },
+            onValueChangeFinished = { vm.setNightBrightness(level) },
+            valueRange = SettingsRepository.NIGHT_BRIGHTNESS_RANGE,
+            enabled = state.nightDimEnabled,
+            modifier = Modifier.semantics { contentDescription = "Night brightness" },
+        )
     }
 
     editing?.let { which ->
         TimeDialog(
             title = if (which == NightEdit.START) "Dim from" else "Dim until",
             initial = if (which == NightEdit.START) state.nightStart else state.nightEnd,
-            is24Hour = DateFormat.is24HourFormat(context),
+            is24Hour = is24,
             onDismiss = { editing = null },
             onConfirm = { time ->
                 if (which == NightEdit.START) vm.setNightStart(time) else vm.setNightEnd(time)
@@ -192,58 +251,138 @@ private fun TimeDialog(
     )
 }
 
-private fun LocalTime.hhmm(): String = "%02d:%02d".format(hour, minute)
-
 @Composable
-private fun BatterySection() {
+private fun AboutSection() {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val powerManager = remember { context.getSystemService(PowerManager::class.java) }
-    var exempt by remember { mutableStateOf(powerManager.isIgnoringBatteryOptimizations(context.packageName)) }
-
-    // Re-check on every resume, so the status updates after the system dialog returns.
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                exempt = powerManager.isIgnoringBatteryOptimizations(context.packageName)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    val version = remember {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
     }
+    SettingsSection("About") { SettingRow("Version", version, onClick = null) }
+}
 
-    SettingsSection("Battery") {
+/**
+ * C1: everything that can stop an alarm, each with a live status and a button to the right screen.
+ * Android can't report a maker's auto-launch switch (realme, Xiaomi...), so the user confirms that one.
+ */
+@Composable
+private fun ReliabilitySection() {
+    val context = LocalContext.current
+    val maker = Build.MANUFACTURER
+    val screens = remember(maker) { reliabilityScreens(maker) }
+    val oem = remember(maker) { isAggressiveOem(maker) }
+    var missing by remember { mutableStateOf(missingPermissions(context)) }
+    var oemConfirmed by remember { mutableStateOf(isOemStepConfirmed(context)) }
+    LifecycleResumeEffect(Unit) {
+        missing = missingPermissions(context)
+        oemConfirmed = isOemStepConfirmed(context)
+        onPauseOrDispose {}
+    }
+    val allSet = missing.isEmpty() && (!oem || oemConfirmed)
+
+    SettingsSection("Keep alarms reliable") {
         Text(
-            if (exempt) {
-                "Unrestricted. Battery optimisation will not delay alarms or photos."
-            } else {
-                "Battery optimisation may delay alarms and the photo frame in the background."
-            },
+            if (allSet) "All set. Alarms should ring on time, even after a restart." else "Perch needs these to ring on time, even after a restart:",
             style = MaterialTheme.typography.bodyLarge,
         )
-        if (!exempt) {
-            Button(onClick = {
-                context.startActivity(
-                    Intent(
-                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                        Uri.parse("package:${context.packageName}"),
-                    ),
-                )
-            }) { Text("Allow unrestricted battery") }
+        Missing.entries.forEach { m ->
+            val ok = m !in missing
+            StatusRow(m.label, ok, if (ok) "On" else m.action) {
+                m.fix(context)
+                missing = missingPermissions(context) // Turn up changes the volume in place, with no resume
+            }
+        }
+        if (oem) {
+            StatusRow(
+                "Auto launch and background activity",
+                oemConfirmed,
+                if (oemConfirmed) "Turned on" else "Phone maker setting, check below",
+                onFix = null,
+            )
+            Text(
+                if (isColorOs(maker)) {
+                    // realme UI blocks other apps from its auto-launch screen, so these buttons often land on App info.
+                    "Open App info › Battery usage, then turn on Allow auto launch and Allow background activity. " +
+                        "Also lock Perch in Recent apps; swiping it away can stop its alarms."
+                } else {
+                    "Your phone maker adds its own switch that can stop Perch in the background. Allow Perch to start automatically and run in the background."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // realme UI blocks these vendor screens for other apps, so its buttons would all land on App info.
+                if (!isColorOs(maker)) screens.forEach { screen ->
+                    OutlinedButton(onClick = {
+                        val vendorIntents = screen.components.map { (pkg, cls) -> Intent().setClassName(pkg, cls) }
+                        startFirst(context, *vendorIntents.toTypedArray(), appDetailsIntent(context))
+                    }) { Text(screen.label) }
+                }
+                OutlinedButton(onClick = { startFirst(context, appDetailsIntent(context)) }) { Text("Open App info") }
+                if (oemConfirmed) {
+                    TextButton(onClick = { setOemStepConfirmed(context, false); oemConfirmed = false }) { Text("Not done yet") }
+                } else {
+                    Button(onClick = { setOemStepConfirmed(context, true); oemConfirmed = true }) { Text("I've turned these on") }
+                }
+            }
+            TextButton(onClick = {
+                startFirst(context, Intent(Intent.ACTION_VIEW, dontKillMyAppUrl(maker).toUri()))
+            }) { Text("More help for your phone (dontkillmyapp.com)") }
         }
     }
 }
 
+/** One check: a mark, its name, and either its state or a button that fixes it. */
+@Composable
+private fun StatusRow(label: String, ok: Boolean, trailing: String, onFix: (() -> Unit)?) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            if (ok) "✓" else "!",
+            style = MaterialTheme.typography.titleMedium,
+            color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+            modifier = Modifier.width(28.dp).semantics { contentDescription = if (ok) "Done" else "Needs attention" },
+        )
+        Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        if (!ok && onFix != null) {
+            OutlinedButton(onClick = onFix) { Text(trailing) }
+        } else {
+            Text(trailing, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+private fun appDetailsIntent(context: Context) =
+    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri())
+
+/** Starts the first intent the device accepts; OEM builds often lack or block some settings screens. */
+private fun startFirst(context: Context, vararg intents: Intent): Boolean = intents.any { intent ->
+    runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        .onFailure { PerchLog.w("Settings", "can't open ${intent.component ?: intent.action}", it) }
+        .isSuccess
+}
+
 @Composable
 private fun LogsSection() {
+    val context = LocalContext.current
     var showLogs by rememberSaveable { mutableStateOf(false) }
     var lines by remember { mutableStateOf(emptyList<String>()) }
+    // Reload whenever the viewer is shown, including after the activity is recreated with it open.
+    LaunchedEffect(showLogs) { if (showLogs) lines = PerchLog.entries() }
 
     SettingsSection("Logs") {
-        Button(onClick = {
-            showLogs = !showLogs
-            lines = PerchLog.entries()
-        }) { Text(if (showLogs) "Hide logs" else "View logs") }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = { showLogs = !showLogs }) { Text(if (showLogs) "Hide logs" else "View logs") }
+            // PerchLog already redacts secrets; the share sheet lets the user pick where it goes.
+            OutlinedButton(onClick = {
+                val send = Intent(Intent.ACTION_SEND)
+                    .setType("text/plain")
+                    .putExtra(Intent.EXTRA_SUBJECT, "Perch logs")
+                    .putExtra(Intent.EXTRA_TEXT, PerchLog.entries().joinToString("\n"))
+                runCatching { context.startActivity(Intent.createChooser(send, "Share logs")) }
+            }) { Text("Share") }
+        }
 
         if (showLogs) {
             val listState = rememberLazyListState()

@@ -1,16 +1,12 @@
 package com.perch.timer
 
 import android.Manifest
-import android.annotation.SuppressLint
-import android.app.AlarmManager
-import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import android.text.format.DateFormat
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -21,6 +17,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +46,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -72,32 +72,52 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.perch.core.ui.NumeralStyle
 import com.perch.core.ui.PageScaffold
 import com.perch.core.ui.TextFontFamily
 import com.perch.core.ui.perchSwitchColors
+import com.perch.core.time.formatTime
+import com.perch.core.time.rememberIs24Hour
+import com.perch.core.time.rememberTimeFormatter
 import kotlinx.coroutines.delay
 import java.text.DateFormatSymbols
 
 private const val DEFAULT_LABEL = "Focus"
 private const val DEFAULT_MINUTES = 25
 
+/** [onOpenSettings] opens Perch's Settings (the reliability banner points there); null opens the system battery screen. */
 @Composable
-fun TimerPage(vm: TimerViewModel = hiltViewModel()) {
+fun TimerPage(onOpenSettings: (() -> Unit)? = null, vm: TimerViewModel = hiltViewModel()) {
     val context = LocalContext.current
     val alarms by vm.alarms.collectAsStateWithLifecycle()
     val timer by vm.timer.collectAsStateWithLifecycle()
     val ringing by RingService.current.collectAsStateWithLifecycle()
+    val visible by vm.visible.collectAsStateWithLifecycle()
+    val defaultSound by vm.defaultSound.collectAsStateWithLifecycle()
+    val lastDeleted by vm.lastDeleted.collectAsStateWithLifecycle()
+    /** C18: "Alarm in 7 h 23 min" after saving or switching an alarm on. */
+    fun confirm(a: AlarmEntity) {
+        val now = java.time.ZonedDateTime.now()
+        Toast.makeText(context, untilText(now, a.next(now)), Toast.LENGTH_SHORT).show()
+    }
+    val started = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.STARTED)
 
     // Permissions: re-checked on every resume (the user may come back from Settings).
     var missing by remember { mutableStateOf(missingPermissions(context)) }
+    fun oemPending() = isAggressiveOem() && !isOemStepConfirmed(context)
+    var reliabilityHint by remember { mutableStateOf(oemPending()) }
+    var showSetupPrompt by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
         missing = missingPermissions(context)
+        reliabilityHint = oemPending()
         onPauseOrDispose {}
     }
     var askedNotifications by rememberSaveable { mutableStateOf(false) }
@@ -132,19 +152,49 @@ fun TimerPage(vm: TimerViewModel = hiltViewModel()) {
             val notice = Modifier.padding(end = 110.dp, bottom = 8.dp) // keep clear of the corner clock
             val ring = ringing
             val firstMissing = missing.firstOrNull()
+            val hint = reliabilityHint
+            val snoozed = alarms.filter { it.snoozeUntil != null }.minByOrNull { it.snoozeUntil!! } // C4
+            val timeFmt = rememberTimeFormatter(amPm = true)
+            val is24h = rememberIs24Hour()
             if (ring != null) {
-                Notice("Ringing: ${ring.label}", notice) {
-                    if (ring.snooze) TextButton(onClick = { RingService.snooze(context) }) { Text("Snooze") }
+                Notice("Ringing: ${ring.displayLabel}", notice) {
+                    if (ring.canSnooze) TextButton(onClick = { RingService.snooze(context) }) { Text("Snooze") }
+                    if (ring.hasTimer) TextButton(onClick = { RingService.plusMinute(context) }) { Text("+1 min") }
                     TextButton(onClick = { RingService.stop(context) }) { Text("Stop") }
+                }
+            } else if (lastDeleted != null) {
+                val d = lastDeleted!!
+                Notice("Deleted alarm ${d.label.ifBlank { formatTime(java.time.LocalTime.of(d.hour, d.minute), is24h, amPm = true) }}", notice) {
+                    TextButton(onClick = vm::undoDelete) { Text("Undo") }
+                }
+            } else if (snoozed != null) {
+                val until = java.time.Instant.ofEpochMilli(snoozed.snoozeUntil!!).atZone(java.time.ZoneId.systemDefault())
+                Notice("Snoozed: ${snoozed.label.ifBlank { "Alarm" }} until ${timeFmt.format(until)}", notice) {
+                    TextButton(onClick = { vm.cancelSnooze(snoozed.id) }) { Text("Cancel snooze") }
                 }
             } else if (firstMissing != null) {
                 Notice(firstMissing.message, notice) {
-                    TextButton(onClick = { context.openSettings(firstMissing.fixIntent(context)) }) { Text("Fix") }
+                    TextButton(onClick = {
+                        firstMissing.fix(context)
+                        missing = missingPermissions(context)
+                    }) { Text(firstMissing.action) }
+                }
+            } else if (hint) {
+                // C1: this maker's auto-launch switch can't be read, so ask until the user confirms it in Settings or dismisses.
+                Notice("This phone can stop Perch in the background. Allow auto launch so alarms ring.", notice) {
+                    TextButton(onClick = {
+                        onOpenSettings?.invoke() ?: context.openSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()))
+                    }) { Text("Set up") }
+                    TextButton(onClick = {
+                        setOemStepConfirmed(context, true)
+                        reliabilityHint = false
+                    }) { Text("Dismiss") }
                 }
             }
             Row(Modifier.weight(1f)) {
                 TimerPane(
                     timer = timer,
+                    ticking = visible && started,
                     onQuick = { label, minutes -> askPermissions(); vm.startTimer(label, minutes) },
                     onCustom = { customTimer = true },
                     onStartPause = {
@@ -166,6 +216,7 @@ fun TimerPage(vm: TimerViewModel = hiltViewModel()) {
                     onToggle = { a, on ->
                         if (on) askPermissions()
                         vm.saveAlarm(a.copy(enabled = on))
+                        if (on) confirm(a)
                     },
                     onDelete = vm::deleteAlarm,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -177,9 +228,12 @@ fun TimerPage(vm: TimerViewModel = hiltViewModel()) {
     if (addingAlarm || editing != null) {
         AlarmEditor(
             initial = editing,
+            defaultSound = defaultSound,
             onSave = {
                 askPermissions()
                 vm.saveAlarm(it)
+                confirm(it)
+                if (takeSetupPrompt(context)) showSetupPrompt = true
                 addingAlarm = false
                 editing = null
             },
@@ -203,7 +257,21 @@ fun TimerPage(vm: TimerViewModel = hiltViewModel()) {
             onCancel = { customTimer = false },
         )
     }
-    if (showFullScreenPrompt) {
+    if (showSetupPrompt) {
+        val items = missingPermissions(context).map { it.label } + if (oemPending()) listOf("Auto launch") else emptyList()
+        AlertDialog(
+            onDismissRequest = { showSetupPrompt = false },
+            title = { Text("Make sure your alarms ring") },
+            text = { Text("Perch needs a few phone settings to ring on time, even after a restart. Still to do: ${items.joinToString(", ")}.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showSetupPrompt = false
+                    onOpenSettings?.invoke() ?: missingPermissions(context).firstOrNull()?.fix(context)
+                }) { Text("Set up") }
+            },
+            dismissButton = { TextButton(onClick = { showSetupPrompt = false }) { Text("Later") } },
+        )
+    } else if (showFullScreenPrompt) {
         AlertDialog(
             onDismissRequest = { showFullScreenPrompt = false },
             title = { Text("Allow full-screen alarms") },
@@ -211,7 +279,7 @@ fun TimerPage(vm: TimerViewModel = hiltViewModel()) {
             confirmButton = {
                 TextButton(onClick = {
                     showFullScreenPrompt = false
-                    context.openSettings(Missing.FULL_SCREEN.fixIntent(context))
+                    Missing.FULL_SCREEN.fix(context)
                 }) { Text("Open settings") }
             },
             dismissButton = { TextButton(onClick = { showFullScreenPrompt = false }) { Text("Not now") } },
@@ -234,6 +302,7 @@ private fun Notice(text: String, modifier: Modifier, actions: @Composable () -> 
 @Composable
 private fun TimerPane(
     timer: TimerEntity?,
+    ticking: Boolean,
     onQuick: (String, Int) -> Unit,
     onCustom: () -> Unit,
     onStartPause: () -> Unit,
@@ -242,11 +311,13 @@ private fun TimerPane(
 ) {
     val running = timer?.endAt != null
     val total = timer?.totalMs ?: DEFAULT_MINUTES * 60_000L
-    // Always derived from the stored end time; the loop only refreshes the display.
-    val remaining by produceState(timer?.remainingAt(System.currentTimeMillis()) ?: total, timer) {
-        while (timer?.endAt != null) {
-            value = timer.remainingAt(System.currentTimeMillis())
-            delay(200)
+    // Always derived from the stored end time; the loop only refreshes the display, once per shown second (C19).
+    val remaining by produceState(timer?.remainingAt(System.currentTimeMillis()) ?: total, timer, ticking) {
+        while (ticking && timer?.endAt != null) {
+            val r = timer.remainingAt(System.currentTimeMillis())
+            value = r
+            if (r <= 0) break
+            delay(nextSecondDelay(r))
         }
         value = timer?.remainingAt(System.currentTimeMillis()) ?: total
     }
@@ -255,56 +326,74 @@ private fun TimerPane(
     val progress = colors.primary
     val track = colors.surface
 
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            CircleButton("Cancel", colors.surface, colors.onBackground, enabled = timer != null, onClick = onCancel)
-            Box(Modifier.size(200.dp), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.fillMaxSize()) {
-                    val stroke = 6.dp.toPx()
-                    inset(stroke / 2) {
-                        drawArc(track, 0f, 360f, useCenter = false, style = Stroke(stroke))
-                        drawArc(progress, -90f, 360f * fraction, useCenter = false, style = Stroke(stroke, cap = StrokeCap.Round))
+    // C9: the ring takes what the pane has left beside the two 72 dp buttons (and above the pills).
+    BoxWithConstraints(modifier) {
+        val pills = if (timer == null) 120.dp else 0.dp // up to two rows of 48 dp pills
+        // 176 dp = two 72 dp circle buttons plus two 16 dp gaps
+        val ringSize = minOf(maxWidth - 176.dp, maxHeight - pills - 16.dp).coerceIn(120.dp, 320.dp)
+        val scale = ringSize / 200.dp
+        Column(
+            Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                CircleButton("Cancel", colors.surface, colors.onBackground, enabled = timer != null, onClick = onCancel)
+                Box(Modifier.size(ringSize), contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        val stroke = 6.dp.toPx()
+                        inset(stroke / 2) {
+                            drawArc(track, 0f, 360f, useCenter = false, style = Stroke(stroke))
+                            drawArc(progress, -90f, 360f * fraction, useCenter = false, style = Stroke(stroke, cap = StrokeCap.Round))
+                        }
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            timer?.label ?: DEFAULT_LABEL,
+                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp),
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                        val big = remaining >= 3_600_000
+                        Text(
+                            formatDuration(remaining),
+                            style = NumeralStyle.copy(
+                                fontSize = (if (big) 56 else 72).sp * scale,
+                                lineHeight = (if (big) 64 else 80).sp * scale,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = when {
+                                running -> colors.primary
+                                timer != null -> colors.onSurfaceVariant
+                                else -> colors.onBackground
+                            },
+                            maxLines = 1,
+                        )
+                        Text("of ${formatDuration(total)}", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
                     }
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        timer?.label ?: DEFAULT_LABEL,
-                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp),
-                        color = colors.onSurfaceVariant,
-                        maxLines = 1,
-                    )
-                    val big = remaining >= 3_600_000
-                    Text(
-                        formatDuration(remaining),
-                        style = NumeralStyle.copy(
-                            fontSize = if (big) 56.sp else 72.sp,
-                            lineHeight = if (big) 64.sp else 80.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = when {
-                            running -> colors.primary
-                            timer != null -> colors.onSurfaceVariant
-                            else -> colors.onBackground
-                        },
-                    )
-                    Text("of ${formatDuration(total)}", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+                when {
+                    running -> CircleButton("Pause", colors.tertiary.copy(alpha = 0.2f), colors.tertiary, onClick = onStartPause)
+                    else -> CircleButton(if (timer != null) "Resume" else "Start", colors.primary.copy(alpha = 0.2f), colors.primary, onClick = onStartPause)
                 }
             }
-            when {
-                running -> CircleButton("Pause", colors.tertiary.copy(alpha = 0.2f), colors.tertiary, onClick = onStartPause)
-                else -> CircleButton(if (timer != null) "Resume" else "Start", colors.primary.copy(alpha = 0.2f), colors.primary, onClick = onStartPause)
-            }
-        }
-        if (timer == null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill("5 min") { onQuick("Timer", 5) }
-                Pill("25 Focus") { onQuick(DEFAULT_LABEL, 25) }
-                Pill("50 min") { onQuick("Timer", 50) }
-                Pill("Custom", onClick = onCustom)
+            if (timer == null) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Pill("5 min") { onQuick("Timer", 5) }
+                    Pill("25 Focus") { onQuick(DEFAULT_LABEL, 25) }
+                    Pill("50 min") { onQuick("Timer", 50) }
+                    Pill("Custom", onClick = onCustom)
+                }
             }
         }
     }
 }
+
+/** Ms until [remainingMs] crosses the next whole second, which is when [formatDuration] (rounding up) changes. */
+internal fun nextSecondDelay(remainingMs: Long): Long = (remainingMs - 1) % 1000 + 1
 
 @Composable
 private fun CircleButton(text: String, container: Color, content: Color, enabled: Boolean = true, onClick: () -> Unit) {
@@ -329,6 +418,14 @@ private fun AlarmsPane(
     onDelete: (AlarmEntity) -> Unit,
     modifier: Modifier,
 ) {
+    // Rows are keyed, so a new alarm sorted above the first visible row would land off-screen; scroll to it.
+    val listState = rememberLazyListState()
+    var knownIds by remember { mutableStateOf(alarms.map { it.id }.toSet()) }
+    LaunchedEffect(alarms) {
+        val added = alarms.indexOfFirst { it.id !in knownIds }
+        knownIds = alarms.map { it.id }.toSet()
+        if (added >= 0) listState.animateScrollToItem(added)
+    }
     Column(modifier) {
         Row(Modifier.padding(end = 110.dp).height(48.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Alarms", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
@@ -354,7 +451,7 @@ private fun AlarmsPane(
             }
             return@Column
         }
-        LazyColumn(Modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)) {
+        LazyColumn(state = listState, modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)) {
             itemsIndexed(alarms, key = { _, a -> a.id }) { i, a ->
                 if (i > 0) HorizontalDivider(Modifier.padding(start = 16.dp), thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
                 AlarmRow(a, onEdit = { onEdit(a) }, onToggle = { onToggle(a, it) }, onDelete = { onDelete(a) })
@@ -366,7 +463,7 @@ private fun AlarmsPane(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AlarmRow(a: AlarmEntity, onEdit: () -> Unit, onToggle: (Boolean) -> Unit, onDelete: () -> Unit) {
-    val is24h = DateFormat.is24HourFormat(LocalContext.current)
+    val is24h = rememberIs24Hour()
     val locale = LocalConfiguration.current.locales[0]
     val amPm = remember(locale) { DateFormatSymbols.getInstance(locale).amPmStrings }
     var menu by remember { mutableStateOf(false) }
@@ -400,7 +497,14 @@ private fun AlarmRow(a: AlarmEntity, onEdit: () -> Unit, onToggle: (Boolean) -> 
                     maxLines = 1,
                 )
             }
-            Switch(checked = a.enabled, onCheckedChange = onToggle, colors = perchSwitchColors())
+            // C16: name the switch, not just its state.
+            val name = listOf("Alarm ${time.text}", a.label).filter { it.isNotBlank() }.joinToString(", ")
+            Switch(
+                checked = a.enabled,
+                onCheckedChange = onToggle,
+                colors = perchSwitchColors(),
+                modifier = Modifier.semantics { contentDescription = name },
+            )
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(
@@ -423,30 +527,6 @@ private fun Modifier.consumeDown() = pointerInput(Unit) {
     awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume() }
 }
 
-private enum class Missing(val message: String) {
-    NOTIFICATIONS("Notifications are off: alarms can't show Stop / Snooze."),
-    FULL_SCREEN("Full-screen alarms are off: alarms only show as a notification."),
-    EXACT_ALARMS("Exact alarms are off: alarms may ring late."),
-    ;
-
-    @SuppressLint("InlinedApi") // each entry is only listed on the SDK that has its screen
-    fun fixIntent(context: Context): Intent = when (this) {
-        NOTIFICATIONS -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-        FULL_SCREEN -> Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}"))
-        EXACT_ALARMS -> Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}"))
-    }
-}
-
-private fun missingPermissions(context: Context): List<Missing> = buildList {
-    if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) add(Missing.NOTIFICATIONS)
-    if (Build.VERSION.SDK_INT >= 34 && !context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()) {
-        add(Missing.FULL_SCREEN)
-    }
-    if (Build.VERSION.SDK_INT >= 31 && !context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()) {
-        add(Missing.EXACT_ALARMS)
-    }
-}
-
 /** Rounds up so the display reads 25:00 at start and 00:01 in the last second. */
 internal fun formatDuration(ms: Long): String {
     val s = (ms + 999) / 1000
@@ -454,8 +534,13 @@ internal fun formatDuration(ms: Long): String {
 }
 
 /** Some OEMs lack the specific settings screens; fall back to the app's details page. */
-private fun Context.openSettings(intent: Intent) {
-    runCatching { startActivity(intent) }.onFailure {
-        runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))) }
+/** C18: "Alarm in 7 h 23 min", "Alarm in 5 min", rounded up to the minute. */
+internal fun untilText(from: java.time.ZonedDateTime, to: java.time.ZonedDateTime): String {
+    val min = (java.time.Duration.between(from, to).seconds + 59) / 60
+    return when {
+        min < 1 -> "Alarm in less than 1 min"
+        min < 60 -> "Alarm in $min min"
+        min % 60 == 0L -> "Alarm in ${min / 60} h"
+        else -> "Alarm in ${min / 60} h ${min % 60} min"
     }
 }

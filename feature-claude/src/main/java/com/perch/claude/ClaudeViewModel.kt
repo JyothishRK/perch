@@ -34,7 +34,8 @@ internal class ClaudeViewModel @Inject constructor(
 
     suspend fun pollWhileVisible() = repo.pollWhileVisible()
 
-    fun refresh() = viewModelScope.launch { repo.refresh(manual = true) }
+    /** [onTooSoon] runs when the 1/min floor swallowed the request. */
+    fun refresh(onTooSoon: () -> Unit = {}) = viewModelScope.launch { if (!repo.refresh(manual = true)) onTooSoon() }
 
     fun loadOrgs() = viewModelScope.launch { repo.refreshOrgs() }
 
@@ -42,8 +43,7 @@ internal class ClaudeViewModel @Inject constructor(
 
     fun setEnabled(enabled: Boolean) = viewModelScope.launch { repo.setEnabled(enabled) }
 
-    /** [onResult] gets false when the pasted value is not a plausible key. */
-    fun connect(raw: String, onResult: (Boolean) -> Unit = {}) = viewModelScope.launch { onResult(repo.connect(raw)) }
+    fun connect(raw: String, onResult: (ConnectResult) -> Unit = {}) = viewModelScope.launch { onResult(repo.connect(raw)) }
 
     fun disconnect() = viewModelScope.launch {
         repo.disconnect()

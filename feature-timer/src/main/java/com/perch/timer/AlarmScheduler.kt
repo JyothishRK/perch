@@ -1,12 +1,28 @@
 package com.perch.timer
 
+import android.annotation.SuppressLint
 import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.perch.core.log.PerchLog
+import com.perch.core.time.ClockTicker
+import com.perch.core.time.formatTime
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZonedDateTime
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -15,47 +31,69 @@ private const val TAG = "AlarmScheduler"
 internal const val ACTION_FIRE = "com.perch.timer.FIRE"
 internal const val EXTRA_KIND = "kind"
 internal const val EXTRA_ID = "id"
+internal const val EXTRA_ALARM_ID = "alarm_id"
 internal const val EXTRA_LABEL = "label"
 internal const val EXTRA_SOUND = "sound"
 internal const val EXTRA_SNOOZE = "snooze"
+internal const val EXTRA_TIMER = "timer"
 internal const val KIND_ALARM = "alarm"
 internal const val KIND_TIMER = "timer"
 internal const val KIND_SNOOZE = "snooze"
 private const val TIMER_RC = -1 // alarm ids are positive, so these request codes never collide
-private const val SNOOZE_RC = -2
+private const val LEGACY_SNOOZE_RC = -2 // snooze without an alarm id (builds before C4)
+private fun snoozeRc(alarmId: Int) = -2 - alarmId // -3, -4, ...
 private const val SNOOZE_MS = 5 * 60_000L
+private const val CHANNEL_MISSED = "missed_alarms"
+private const val MISSED_ID_BASE = 2000
 
-/** Room writes + AlarmManager.setAlarmClock() for alarms, the timer and snooze. */
+internal fun AlarmEntity.toRing() = Ring(label.ifBlank { "Alarm" }, soundUri, snooze, alarmId = id)
+
+/** Room writes + AlarmManager.setAlarmClock() for alarms, the timer and snoozes. */
 @Singleton
 class AlarmScheduler @Inject constructor(
     @ApplicationContext private val context: Context,
     private val dao: TimerDao,
+    private val ticker: ClockTicker,
 ) {
     private val am = context.getSystemService(AlarmManager::class.java)
 
-    suspend fun saveAlarm(alarm: AlarmEntity) {
-        val saved = alarm.copy(id = dao.insertAlarm(alarm).toInt())
-        if (saved.enabled) schedule(saved) else cancel(alarmPi(saved.id))
+    /** For writes that must outlive the caller: the ring service stops right after Snooze / +1 min. */
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Serialises re-arming and fires (LOCKED_BOOT and BOOT arrive close together). */
+    private val lock = Mutex()
+
+    /** Saving (an edit or a toggle) also cancels a pending snooze of that alarm (C4). */
+    suspend fun saveAlarm(alarm: AlarmEntity): AlarmEntity {
+        if (alarm.id != 0) cancel(snoozePi(alarm.id))
+        val at = if (alarm.enabled) alarm.next(ZonedDateTime.now()).toInstant().toEpochMilli() else null
+        val toSave = alarm.copy(nextAt = at, snoozeUntil = null)
+        val saved = toSave.copy(id = dao.insertAlarm(toSave).toInt())
+        if (at != null) set(at, alarmPi(saved.id)) else cancel(alarmPi(saved.id))
+        return saved
     }
 
     suspend fun deleteAlarm(alarm: AlarmEntity) {
         dao.deleteAlarm(alarm)
         cancel(alarmPi(alarm.id))
+        cancel(snoozePi(alarm.id))
     }
 
-    suspend fun startTimer(label: String, totalMs: Long) =
-        runTimer(TimerEntity(label = label, totalMs = totalMs, endAt = now() + totalMs, pausedRemainingMs = null))
+    suspend fun startTimer(label: String, totalMs: Long) = runTimer(
+        TimerEntity(label = label, totalMs = totalMs, endAt = now() + totalMs, pausedRemainingMs = null, endElapsed = elapsed() + totalMs),
+    )
 
     suspend fun pauseTimer() {
         val t = dao.timer() ?: return
         val end = t.endAt ?: return
         cancel(timerPi())
-        dao.setTimer(t.copy(endAt = null, pausedRemainingMs = remainingMs(end, now())))
+        dao.setTimer(t.copy(endAt = null, endElapsed = null, pausedRemainingMs = remainingMs(end, now())))
     }
 
     suspend fun resumeTimer() {
         val t = dao.timer()?.takeIf { it.endAt == null } ?: return
-        runTimer(t.copy(endAt = now() + t.remainingAt(now()), pausedRemainingMs = null))
+        val left = t.remainingAt(now())
+        runTimer(t.copy(endAt = now() + left, endElapsed = elapsed() + left, pausedRemainingMs = null))
     }
 
     suspend fun resetTimer() {
@@ -63,16 +101,61 @@ class AlarmScheduler @Inject constructor(
         dao.clearTimer()
     }
 
-    /** After boot, clock or time-zone change. An expired timer is set in the past, so it rings at once. */
-    suspend fun rescheduleAll() {
-        dao.alarms().filter { it.enabled }.forEach(::schedule)
-        dao.timer()?.endAt?.let { set(it, timerPi()) }
+    /**
+     * After boot, a clock or time-zone change, an app update or the exact-alarm permission coming back.
+     * An alarm or snooze up to [MISSED_GRACE_MS] late rings at once; later than that is reported as missed
+     * (C3: a one-shot is turned off instead of silently moving to tomorrow). An expired timer rings at once.
+     */
+    suspend fun rescheduleAll(afterBoot: Boolean = false, clockChanged: Boolean = false) = lock.withLock {
+        val now = now()
+        // A clock change clears nothing: AlarmManager still delivers alarms that are now in the past, so ring them.
+        fun late(at: Long?) = lateness(at, now).let { if (clockChanged && it == Lateness.MISSED) Lateness.RING_NOW else it }
+        for (a in dao.alarms()) {
+            a.snoozeUntil?.let { s ->
+                if (late(s) == Lateness.MISSED) {
+                    dao.setSnoozeUntil(a.id, null)
+                    notifyMissed(a, s)
+                } else {
+                    set(s, snoozePi(a.id))
+                }
+            }
+            if (!a.enabled) continue
+            when (late(a.nextAt)) {
+                Lateness.ON_TIME -> schedule(a) // recomputed, so a time-zone change moves it to the new local time
+                Lateness.RING_NOW -> set(a.nextAt!!, alarmPi(a.id)) // in the past: fires immediately
+                Lateness.MISSED -> {
+                    notifyMissed(a, a.nextAt!!)
+                    if (a.days == 0) {
+                        dao.disableAlarm(a.id)
+                        cancel(alarmPi(a.id))
+                    } else {
+                        schedule(a)
+                    }
+                }
+            }
+        }
+        val t = dao.timer()
+        val end = t?.endAt
+        if (t != null && end != null) {
+            val newEnd = timerEndAfterReschedule(end, t.endElapsed, now, elapsed(), afterBoot, t.totalMs)
+            dao.setTimer(t.copy(endAt = newEnd, endElapsed = elapsed() + (newEnd - now).coerceAtLeast(0)))
+            set(newEnd, timerPi())
+        }
     }
 
     /** Called when an alarm fires: repeating -> schedule next, one-shot -> disable. null = stale, don't ring. */
-    suspend fun onAlarmFired(id: Int): AlarmEntity? {
-        val a = dao.alarm(id)?.takeIf { it.enabled } ?: return null
-        if (a.days == 0) dao.insertAlarm(a.copy(enabled = false)) else schedule(a)
+    suspend fun onAlarmFired(id: Int): AlarmEntity? = lock.withLock {
+        val a = dao.alarm(id)?.takeIf { it.enabled } ?: return@withLock null
+        if (a.days == 0) dao.disableAlarm(id) else schedule(a)
+        a
+    }
+
+    /** Called when a snooze fires. null = cancelled or the alarm was deleted, don't ring. */
+    suspend fun onSnoozeFired(alarmId: Int): AlarmEntity? {
+        // Not gated on snoozeUntil: that write can be lost if the process dies right after Snooze, and
+        // cancel, edit and delete already cancel this PendingIntent.
+        val a = dao.alarm(alarmId) ?: return null
+        dao.setSnoozeUntil(alarmId, null)
         return a
     }
 
@@ -83,21 +166,42 @@ class AlarmScheduler @Inject constructor(
         return t
     }
 
-    // ponytail: one pending snooze, not persisted, so a reboot during snooze drops it.
-    fun snooze(ring: Ring) = set(
-        now() + SNOOZE_MS,
-        firePi(KIND_SNOOZE, SNOOZE_RC) { putExtra(EXTRA_LABEL, ring.label).putExtra(EXTRA_SOUND, ring.soundUri) },
-    )
+    /** Arms the snooze first (AlarmManager is synchronous), then records it so it shows and survives reboot. */
+    fun snooze(ring: Ring) {
+        val at = now() + SNOOZE_MS
+        val id = ring.alarmId
+        if (id == null) {
+            set(at, firePi(KIND_SNOOZE, LEGACY_SNOOZE_RC) { putExtra(EXTRA_LABEL, ring.label).putExtra(EXTRA_SOUND, ring.soundUri) })
+            return
+        }
+        set(at, snoozePi(id))
+        appScope.launch { dao.setSnoozeUntil(id, at) }
+    }
+
+    /** C11: "+1 min" on a finished timer. Leaves a timer the user started meanwhile alone. */
+    fun addMinute(label: String) {
+        appScope.launch { if (dao.timer() == null) startTimer(label, 60_000) }
+    }
+
+    suspend fun cancelSnooze(alarmId: Int) {
+        cancel(snoozePi(alarmId))
+        dao.setSnoozeUntil(alarmId, null)
+    }
 
     private suspend fun runTimer(t: TimerEntity) {
         dao.setTimer(t)
         set(t.endAt!!, timerPi())
     }
 
-    private fun schedule(a: AlarmEntity) = set(a.next(ZonedDateTime.now()).toInstant().toEpochMilli(), alarmPi(a.id))
+    private suspend fun schedule(a: AlarmEntity) {
+        val at = a.next(ZonedDateTime.now()).toInstant().toEpochMilli()
+        dao.setNextAt(a.id, at)
+        set(at, alarmPi(a.id))
+    }
 
     private fun alarmPi(id: Int) = firePi(KIND_ALARM, id)
     private fun timerPi() = firePi(KIND_TIMER, TIMER_RC)
+    private fun snoozePi(alarmId: Int) = firePi(KIND_SNOOZE, snoozeRc(alarmId)) { putExtra(EXTRA_ALARM_ID, alarmId) }
 
     private fun firePi(kind: String, requestCode: Int, extras: Intent.() -> Unit = {}): PendingIntent {
         val i = Intent(context, AlarmReceiver::class.java).setAction(ACTION_FIRE)
@@ -121,5 +225,34 @@ class AlarmScheduler @Inject constructor(
         pi.cancel()
     }
 
+    /** C3: the alarm could not ring (phone off, or Perch stopped by the system); say so instead of staying silent. */
+    @SuppressLint("MissingPermission") // checked by areNotificationsEnabled; a failure is logged
+    private fun notifyMissed(a: AlarmEntity, atMs: Long) {
+        PerchLog.w(TAG, "alarm ${a.id} missed (was due ${Instant.ofEpochMilli(atMs)})")
+        try {
+            val nm = NotificationManagerCompat.from(context)
+            if (!nm.areNotificationsEnabled()) return
+            context.getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel(CHANNEL_MISSED, "Missed alarms", NotificationManager.IMPORTANCE_HIGH),
+            )
+            val time = formatTime(Instant.ofEpochMilli(atMs).atZone(ZoneId.systemDefault()), ticker.is24Hour.value, amPm = true)
+            val open = context.packageManager.getLaunchIntentForPackage(context.packageName)
+                ?.let { PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE) }
+            val n = NotificationCompat.Builder(context, CHANNEL_MISSED)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                .setColor(com.perch.core.ui.PerchColors.Blue.toArgb())
+                .setContentTitle("Missed alarm: ${a.label.ifBlank { "Alarm" }} at $time")
+                .setContentText("It couldn't ring because the phone was off or Perch was stopped.")
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build()
+            nm.notify(MISSED_ID_BASE + a.id, n)
+        } catch (e: Exception) {
+            PerchLog.e(TAG, "missed-alarm notification failed", e)
+        }
+    }
+
     private fun now() = System.currentTimeMillis()
+    private fun elapsed() = SystemClock.elapsedRealtime()
 }

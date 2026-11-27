@@ -35,3 +35,5 @@ Then:
 ```
 
 Fonts: Oswald and Inter (SIL Open Font License), bundled in `core/src/main/res/font`.
+
+Google Photos: Perch keeps downloaded copies of picked photos on the phone. This is meant for personal use: a published app would need to check it against the Google Photos API caching rules.

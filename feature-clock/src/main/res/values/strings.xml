@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings">Settings</string>
+    <string name="in_min">in %1$s min</string>
+    <string name="in_h_min">in %1$s h %2$s min</string>
+    <string name="in_d_h">in %1$s d %2$s h</string>
+    <string name="next_alarm_cd">Next alarm %1$s, %2$s</string>
+    <string name="next_alarm_label_cd">Next alarm %1$s, %2$s, %3$s</string>
+</resources>

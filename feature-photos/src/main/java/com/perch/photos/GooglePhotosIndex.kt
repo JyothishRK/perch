@@ -60,12 +60,15 @@ internal fun parseMediaItems(body: String): Pair<List<PickedItem>, String?> {
     return items to o.str("nextPageToken")?.ifEmpty { null }
 }
 
-internal fun parseIndex(text: String): List<GPhoto> = runCatching {
+internal fun parseIndex(text: String): List<GPhoto> = parseIndexOrNull(text).orEmpty()
+
+/** null when [text] isn't a valid index (truncated or corrupt), so callers can tell it from an empty one. */
+internal fun parseIndexOrNull(text: String): List<GPhoto>? = runCatching {
     (json.parseToJsonElement(text) as JsonArray).mapNotNull { e ->
         val o = e as? JsonObject ?: return@mapNotNull null
         GPhoto(o.str("id") ?: return@mapNotNull null, o.str("createTime"), o.str("filename"))
     }
-}.getOrDefault(emptyList())
+}.getOrNull()
 
 internal fun indexToJson(photos: List<GPhoto>): String = buildJsonArray {
     photos.forEach { p -> add(buildJsonObject { put("id", p.id); put("createTime", p.createTime); put("filename", p.filename) }) }
@@ -74,6 +77,21 @@ internal fun indexToJson(photos: List<GPhoto>): String = buildJsonArray {
 /** Photo items not already downloaded, deduplicated by id, in picked order. */
 internal fun itemsToDownload(picked: List<PickedItem>, have: Set<String>): List<PickedItem> =
     picked.filter { it.isPhoto && it.baseUrl != null && it.id !in have }.distinctBy { it.id }
+
+/** Poll wait after [failures] failed polls in a row: 5 s, 10 s, 20 s, ... capped at 60 s. */
+internal fun pollBackoffMs(failures: Int): Long = (5_000L shl (failures - 1).coerceIn(0, 4)).coerceAtMost(60_000L)
+
+/** A session call failed because the session is gone: closed, expired or deleted. */
+internal fun isSessionGone(code: Int?): Boolean = code == 400 || code == 404 || code == 410
+
+/** Worth retrying: rate limiting or a server-side error. */
+internal fun isTransient(code: Int?): Boolean = code == 429 || (code != null && code in 500..599)
+
+/** Shown while waiting for the user to finish picking, with the time the session has left. */
+internal fun pickWaitMessage(remainingMs: Long): String {
+    val min = ((remainingMs + 59_999) / 60_000).coerceAtLeast(1)
+    return "Pick up to 2,000 photos in Google Photos, tap Done, then come back to Perch. $min min left."
+}
 
 /** Ids become file names: keep them filesystem-safe. */
 internal fun safeId(id: String): String = id.replace(Regex("[^A-Za-z0-9_-]"), "_")
@@ -96,11 +114,16 @@ class GooglePhotosProvider(private val dir: File) : PhotoProvider {
     }
 }
 
-internal fun readIndex(dir: File): List<GPhoto> = File(dir, "index.json").takeIf { it.exists() }?.let { parseIndex(it.readText()) }.orEmpty()
+internal fun readIndex(dir: File): List<GPhoto> = readIndexOrNull(dir).orEmpty()
+
+/** The index, or null if it is missing or unreadable (then no file may be judged an orphan). */
+internal fun readIndexOrNull(dir: File): List<GPhoto>? =
+    File(dir, "index.json").takeIf { it.exists() }?.let { runCatching { parseIndexOrNull(it.readText()) }.getOrNull() }
 
 internal fun writeIndex(dir: File, photos: List<GPhoto>) {
     dir.mkdirs()
     val tmp = File(dir, "index.json.tmp")
-    tmp.writeText(indexToJson(photos))
+    // fsync before the rename, so power loss can't leave an empty index.json behind.
+    java.io.FileOutputStream(tmp).use { out -> out.write(indexToJson(photos).toByteArray()); out.fd.sync() }
     tmp.renameTo(File(dir, "index.json"))
 }

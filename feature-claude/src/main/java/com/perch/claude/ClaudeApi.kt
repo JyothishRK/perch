@@ -82,8 +82,11 @@ internal fun classify(code: Int, contentType: String?, cfMitigated: Boolean, bod
 
 /** Cleans a pasted key (whitespace, quotes, "sessionKey=" prefix); null if blank or not printable ASCII (0x21..0x7E). */
 internal fun normalizeSessionKey(raw: String): String? {
-    val key = raw.trim().trim('"', '\'', '\u201C', '\u201D', '\u2018', '\u2019').trim()
-        .removePrefix("sessionKey=").substringBefore(';').trim().trim('"', '\'')
+    val quotes = charArrayOf('"', '\'', '\u201C', '\u201D', '\u2018', '\u2019')
+    val cleaned = raw.trim().trim(*quotes).trim()
+    // A whole "a=1; sessionKey=...; b=2" cookie string (or Cookie: header) works too.
+    val key = (if ("sessionKey=" in cleaned) cleaned.substringAfter("sessionKey=") else cleaned)
+        .substringBefore(';').trim().trim(*quotes)
     return key.takeIf { isValidSessionKey(it) }
 }
 

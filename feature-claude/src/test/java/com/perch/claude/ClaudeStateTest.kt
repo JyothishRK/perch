@@ -15,8 +15,10 @@ class ClaudeStateTest {
     @Test fun connectionStates() {
         assertEquals(ClaudeUiState.Loading, state(hasKey = null))
         assertEquals(ClaudeUiState.NotConnected, state(hasKey = false))
-        assertEquals(ClaudeUiState.NotConnected, state(enabled = false)) // kill switch
+        assertEquals(ClaudeUiState.Disabled, state(enabled = false)) // kill switch
+        assertEquals(ClaudeUiState.NotConnected, state(hasKey = false, enabled = false))
         assertEquals(ClaudeUiState.Reconnect, state(error = FetchError.AUTH)) // numbers hidden
+        assertEquals(ClaudeUiState.KeyRejected, state(cachedAt = null, error = FetchError.AUTH)) // never worked
         assertEquals(ClaudeUiState.Loading, state(cachedAt = null))
         assertEquals(ClaudeUiState.Unavailable, state(cachedAt = null, error = FetchError.UNAVAILABLE))
     }
@@ -47,10 +49,19 @@ class ClaudeStateTest {
 
         // failures: 2, 4, 8 ... capped at 60 min, never under 1 min
         val waits = (1..8).map { s.record(success = false); s.nextAutoAt() - now }
-        assertEquals(listOf(2L, 4, 8, 16, 32, 60, 60, 60).map { it * min }, waits)
+        assertEquals(listOf(2L, 4, 8, 15, 15, 15, 15, 15).map { it * min }, waits)
 
         s.record(success = true)
         assertEquals(now + 5 * min, s.nextAutoAt())
+
+        // page becomes visible while backing off: retry now, but never inside the 1-min floor
+        s.record(success = false)
+        s.resumed()
+        assertFalse(s.autoDue() && s.failures == 0)
+        now += min
+        s.resumed()
+        assertTrue(s.autoDue())
+        s.record(success = true)
 
         s.reset(lastAttemptAt = now - 4 * min) // restart with 4-min-old cached data
         assertFalse(s.autoDue())

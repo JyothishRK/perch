@@ -9,7 +9,9 @@ import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -64,21 +67,29 @@ fun ClaudeSettingsSection() {
     LaunchedEffect(connected) { if (connected) vm.loadOrgs() }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(statusLine(state, connected), style = MaterialTheme.typography.bodyLarge, color = muted)
+        Text(statusLine(state), style = MaterialTheme.typography.bodyLarge, color = muted)
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().toggleable(
+                value = settings.enabled, enabled = connected, role = Role.Switch, onValueChange = { vm.setEnabled(it) },
+            ),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text("Show Claude usage", style = MaterialTheme.typography.bodyLarge)
-            Switch(checked = settings.enabled, enabled = connected, onCheckedChange = { vm.setEnabled(it) })
+            Switch(checked = settings.enabled, enabled = connected, onCheckedChange = null)
         }
 
         if (settings.orgs.size > 1) {
             Text("Organization", style = MaterialTheme.typography.titleSmall)
             settings.orgs.forEach { org ->
                 Row(
-                    Modifier.fillMaxWidth().clickable { vm.selectOrg(org) },
+                    Modifier.fillMaxWidth().selectable(
+                        selected = org.uuid == settings.orgUuid, role = Role.RadioButton, onClick = { vm.selectOrg(org) },
+                    ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    RadioButton(selected = org.uuid == settings.orgUuid, onClick = { vm.selectOrg(org) })
+                    RadioButton(selected = org.uuid == settings.orgUuid, onClick = null)
                     Text(listOfNotNull(org.name, org.plan).joinToString(" · "), style = MaterialTheme.typography.bodyLarge)
                 }
             }
@@ -100,7 +111,7 @@ fun ClaudeSettingsSection() {
     if (showLogin) {
         LoginDialog(
             onKey = { key, onFail ->
-                vm.connect(key) { ok -> if (ok) showLogin = false else onFail() }
+                vm.connect(key) { r -> if (r == ConnectResult.OK) showLogin = false else onFail() }
             },
             onUsePasteKey = {
                 showLogin = false
@@ -111,24 +122,30 @@ fun ClaudeSettingsSection() {
     }
 }
 
-private fun statusLine(state: ClaudeUiState, connected: Boolean): String = when (state) {
+private fun statusLine(state: ClaudeUiState): String = when (state) {
     ClaudeUiState.Loading -> "Checking…"
-    ClaudeUiState.NotConnected -> if (connected) "Connected. Usage page is turned off." else "Not connected."
+    ClaudeUiState.NotConnected -> "Not connected."
+    ClaudeUiState.Disabled -> "Connected. Usage page is turned off."
+    ClaudeUiState.KeyRejected -> "claude.ai didn't accept this key. Paste it again, making sure it is complete."
     ClaudeUiState.Reconnect -> "Session expired. Paste a new session key or sign in again."
     ClaudeUiState.Unavailable -> "Connected, but claude.ai didn't return usage."
     is ClaudeUiState.Shown -> "Connected" + (state.plan?.let { " · $it" } ?: "") + "."
 }
 
 @Composable
-private fun PasteKey(onSubmit: (String, (Boolean) -> Unit) -> Unit, reconnect: Boolean, focusSignal: Int) {
+private fun PasteKey(onSubmit: (String, (ConnectResult) -> Unit) -> Unit, reconnect: Boolean, focusSignal: Int) {
     var value by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(focusSignal) { if (focusSignal > 0) focus.requestFocus() }
     val submit = {
-        onSubmit(value) { ok ->
-            error = !ok
-            if (ok) value = ""
+        onSubmit(value) { r ->
+            error = when (r) {
+                ConnectResult.OK -> null
+                ConnectResult.INVALID -> "Invalid key: it has spaces or non-ASCII characters. Re-copy it."
+                ConnectResult.STORE_FAILED -> "Couldn't save the key on this phone. Try again."
+            }
+            if (r == ConnectResult.OK) value = ""
         }
     }
     Text("Paste session key (works with Google accounts)", style = MaterialTheme.typography.titleSmall)
@@ -136,20 +153,23 @@ private fun PasteKey(onSubmit: (String, (Boolean) -> Unit) -> Unit, reconnect: B
         "1. On a computer, open claude.ai in Chrome and sign in (Google is fine).\n" +
             "2. Open DevTools (F12) > Application > Cookies > https://claude.ai.\n" +
             "3. Click sessionKey and copy its Value.\n" +
-            "4. Send it to this phone, paste it below and tap Connect.",
+            "4. Send it to this phone, paste it below and tap Connect.\n" +
+            "Send it privately (to yourself, not a group chat): anyone with it can use your account. " +
+            "Don't sign out of claude.ai on the computer afterwards, that ends the key.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(
             value = value,
-            onValueChange = { value = it; error = false },
+            onValueChange = { value = it; error = null },
             label = { Text("sessionKey") },
             singleLine = true,
-            isError = error,
-            supportingText = if (error) ({ Text("Invalid key: it has spaces or non-ASCII characters. Re-copy it.") }) else null,
+            isError = error != null,
+            supportingText = error?.let { msg -> { Text(msg) } },
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { if (value.isNotBlank()) submit() }),
             modifier = Modifier.weight(1f).focusRequester(focus),
         )
         Button(onClick = submit, enabled = value.isNotBlank()) { Text(if (reconnect) "Replace key" else "Connect") }

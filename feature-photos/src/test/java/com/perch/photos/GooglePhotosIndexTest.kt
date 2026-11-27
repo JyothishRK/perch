@@ -49,8 +49,17 @@ class GooglePhotosIndexTest {
         val photos = listOf(GPhoto("a1", "2021-03-12T10:15:30Z", "IMG_1.jpg"), GPhoto("b2", null, null))
         assertEquals(photos, parseIndex(indexToJson(photos)))
         assertTrue(parseIndex("not json").isEmpty())
+        assertEquals(null, parseIndexOrNull(""))
         assertEquals(1615544130000L, photos[0].takenMillis)
         assertEquals("a_b_c", safeId("a/b.c"))
+    }
+
+    @Test fun pollRetryRules() {
+        assertEquals(listOf(5_000L, 10_000L, 20_000L, 40_000L, 60_000L, 60_000L), (1..6).map(::pollBackoffMs))
+        assertTrue(isSessionGone(404) && isSessionGone(400) && !isSessionGone(500) && !isSessionGone(null))
+        assertTrue(isTransient(429) && isTransient(503) && !isTransient(403) && !isTransient(null))
+        assertTrue(pickWaitMessage(29 * 60_000L + 1).endsWith("30 min left."))
+        assertTrue(pickWaitMessage(1).endsWith("1 min left."))
     }
 
     @Test fun agoLabels() {

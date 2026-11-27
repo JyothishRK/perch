@@ -3,8 +3,11 @@ package com.perch.app
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -12,29 +15,37 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.perch.claude.ClaudeUsagePage
 import com.perch.clock.ClockPage
@@ -46,7 +57,8 @@ import com.perch.core.ui.PerchTheme
 import com.perch.media.NowPlayingPage
 import com.perch.photos.PhotoFramePage
 import com.perch.timer.TimerPage
-import kotlin.random.Random
+
+private const val CHROME_IDLE_MS = 8_000L
 
 /** Root composable: theme (night), burn-in shift, pager, dots, settings overlay. [initialPage] is read before first frame. */
 @Composable
@@ -59,6 +71,15 @@ fun PerchShell(
 ) {
     val pagerState = rememberPagerState(initialPage = initialPage.coerceIn(0, Page.entries.lastIndex)) { Page.entries.size }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    // The Timer page's reliability banner opens Settings scrolled to that card.
+    var settingsAtReliability by rememberSaveable { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    // Back on the pager returns to the Clock; on the Clock it is swallowed (a desk display never exits). Q3.
+    // Settings registers its own BackHandler later, so it wins while open.
+    BackHandler(enabled = !showSettings) {
+        if (pagerState.currentPage != Page.CLOCK.ordinal) scope.launch { pagerState.animateScrollToPage(Page.CLOCK.ordinal) }
+    }
 
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.currentPage }.collect {
@@ -67,26 +88,52 @@ fun PerchShell(
         }
     }
 
-    // Burn-in: slow random walk, one step a minute.
-    var shift by remember { mutableStateOf(0 to 0) }
+    // Burn-in: a slow deterministic path of up to +-12 dp, one step a minute.
     val now by ticker.now.collectAsStateWithLifecycle()
-    LaunchedEffect(now) { shift = burnInStep(shift.first, shift.second, Random) }
+    val shift = burnInOffset(now.toEpochSecond() / 60)
+
+    // Dots and gear fade out after a few idle seconds so no static pixels sit on the OLED; any touch or page change brings them back.
+    var touches by remember { mutableIntStateOf(0) }
+    var chromeShown by remember { mutableStateOf(true) }
+    LaunchedEffect(touches, pagerState.currentPage, showSettings) {
+        chromeShown = true
+        delay(CHROME_IDLE_MS)
+        chromeShown = false
+    }
+    val chromeAlpha by animateFloatAsState(if (chromeShown) 1f else 0f, tween(600), label = "chrome")
 
     PerchTheme(night = night) {
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            Box(Modifier.fillMaxSize().offset { IntOffset(shift.first, shift.second) }) {
+        Box(
+            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+                // Observe every touch without consuming it.
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        touches++
+                    }
+                },
+        ) {
+            Box(Modifier.fillMaxSize().offset(shift.first.dp, shift.second.dp)) {
                 if (showSettings) {
-                    SettingsScreen(onClose = { showSettings = false })
+                    SettingsScreen(scrollToReliability = settingsAtReliability, onClose = { showSettings = false })
                 } else {
-                    Pager(pagerState, onLongPress = { showSettings = true })
-                    PageDots(pagerState, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp))
-                    if (pagerState.currentPage != Page.CLOCK.ordinal) Text(
-                        "⚙",
-                        fontSize = 22.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).alpha(0.4f)
-                            .clickable { showSettings = true }.padding(8.dp),
+                    Pager(
+                        pagerState,
+                        onLongPress = { settingsAtReliability = false; showSettings = true },
+                        onOpenReliability = { settingsAtReliability = true; showSettings = true },
                     )
+                    PageDots(pagerState, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp).alpha(chromeAlpha))
+                    if (pagerState.currentPage != Page.CLOCK.ordinal && chromeAlpha > 0f) IconButton(
+                        onClick = { settingsAtReliability = false; showSettings = true },
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp).size(48.dp).alpha(chromeAlpha),
+                    ) {
+                        Icon(
+                            painterResource(com.perch.core.R.drawable.ic_settings),
+                            contentDescription = "Settings",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
                 }
             }
         }
@@ -94,14 +141,16 @@ fun PerchShell(
 }
 
 @Composable
-private fun Pager(state: PagerState, onLongPress: () -> Unit) {
+private fun Pager(state: PagerState, onLongPress: () -> Unit, onOpenReliability: () -> Unit) {
     HorizontalPager(
         state = state,
+        // Keep the neighbours composed so a swipe never starts on a blank page. Polling is gated on PageVisibility, not composition.
+        beyondViewportPageCount = 1,
         modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onLongPress = { onLongPress() }) },
     ) { index ->
         when (Page.entries[index]) {
             Page.CLOCK -> ClockPage(onOpenSettings = onLongPress)
-            Page.TIMER -> TimerPage()
+            Page.TIMER -> TimerPage(onOpenSettings = onOpenReliability)
             Page.MEDIA -> NowPlayingPage()
             Page.CLAUDE -> ClaudeUsagePage(onOpenSettings = onLongPress)
             Page.PHOTOS -> PhotoFramePage(onLongPress = onLongPress)
@@ -111,7 +160,10 @@ private fun Pager(state: PagerState, onLongPress: () -> Unit) {
 
 @Composable
 private fun PageDots(state: PagerState, modifier: Modifier) {
-    Row(modifier, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+    Row(
+        modifier.clearAndSetSemantics { contentDescription = "Page ${state.currentPage + 1} of ${Page.entries.size}" },
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+    ) {
         repeat(Page.entries.size) { i ->
             val active = state.targetPage == i
             val w by animateDpAsState(if (active) 28.dp else 8.dp, label = "dotW")

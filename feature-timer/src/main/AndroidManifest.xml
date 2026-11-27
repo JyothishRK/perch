@@ -4,6 +4,7 @@
     <!-- Also declared in :app; repeated so this module's lint sees them. -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- systemExempted is the FGS type for alarm apps holding USE_EXACT_ALARM (Android 14+). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
@@ -29,7 +30,7 @@
 
         <receiver android:name=".AlarmReceiver" android:exported="false" android:directBootAware="true" />
 
-        <!-- Exported only to receive these protected system broadcasts; apps cannot send them. -->
+        <!-- Exported only to receive these system broadcasts. -->
         <receiver android:name=".SystemEventsReceiver" android:exported="true" android:directBootAware="true">
             <intent-filter>
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
@@ -37,6 +38,10 @@
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <!-- C1: some OEM builds (HTC, older ColorOS / MIUI) send these on a fast boot instead of BOOT_COMPLETED.
+                     Unlike the others they are not protected, but rescheduling is idempotent, so a spoofed one is harmless. -->
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
                 <!-- API 31-32: exact-alarm permission granted again. -->
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>

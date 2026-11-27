@@ -3,6 +3,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+    alias(libs.plugins.room)
 }
 
 android {
@@ -13,6 +14,9 @@ android {
 }
 
 kotlin { jvmToolchain(21) }
+
+// C14: exported schemas are checked in, so each version bump has a reviewable diff and migration tests can use them.
+room { schemaDirectory("$projectDir/schemas") }
 
 dependencies {
     implementation(project(":core")) // brings Compose, Material 3, Hilt, lifecycle (api)

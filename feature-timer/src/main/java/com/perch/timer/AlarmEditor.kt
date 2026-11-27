@@ -1,6 +1,6 @@
 package com.perch.timer
 
-import android.text.format.DateFormat
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -58,9 +58,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.perch.core.time.rememberIs24Hour
 import com.perch.core.ui.NumeralStyle
 import com.perch.core.ui.alarmSoundTitle
 import com.perch.core.ui.perchSwitchColors
@@ -110,7 +112,7 @@ internal fun EditorScaffold(
 
 /** New alarm when [initial] is null: 07:00, once, snooze on, default sound. */
 @Composable
-internal fun AlarmEditor(initial: AlarmEntity?, onSave: (AlarmEntity) -> Unit, onDelete: () -> Unit, onCancel: () -> Unit) {
+internal fun AlarmEditor(initial: AlarmEntity?, defaultSound: String?, onSave: (AlarmEntity) -> Unit, onDelete: () -> Unit, onCancel: () -> Unit) {
     var hour by remember { mutableIntStateOf(initial?.hour ?: 7) }
     var minute by remember { mutableIntStateOf(initial?.minute ?: 0) }
     var label by remember { mutableStateOf(initial?.label.orEmpty()) }
@@ -118,7 +120,7 @@ internal fun AlarmEditor(initial: AlarmEntity?, onSave: (AlarmEntity) -> Unit, o
     var sound by remember { mutableStateOf(initial?.soundUri) }
     var snooze by remember { mutableStateOf(initial?.snooze ?: true) }
     val context = LocalContext.current
-    val is24h = DateFormat.is24HourFormat(context)
+    val is24h = rememberIs24Hour()
     val locale = LocalConfiguration.current.locales[0]
 
     EditorScaffold(
@@ -172,7 +174,16 @@ internal fun AlarmEditor(initial: AlarmEntity?, onSave: (AlarmEntity) -> Unit, o
 
             Column(Modifier.padding(top = 4.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)) {
                 val pick = rememberAlarmSoundPicker(sound) { sound = it }
-                val title by produceState("", sound) { value = withContext(Dispatchers.IO) { alarmSoundTitle(context, sound, "Default") } }
+                // C12: "Default" is the Settings sound when one is set there.
+                val title by produceState("", sound, defaultSound) {
+                    value = withContext(Dispatchers.IO) {
+                        when {
+                            sound != null -> alarmSoundTitle(context, sound, "Default")
+                            defaultSound != null -> "Default (${alarmSoundTitle(context, defaultSound, "Default")})"
+                            else -> alarmSoundTitle(context, null, "Default")
+                        }
+                    }
+                }
                 CardRow(Modifier.clickable(onClickLabel = "Choose sound", onClick = pick)) {
                     Text("Sound", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                     Text("$title  ›", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -182,6 +193,18 @@ internal fun AlarmEditor(initial: AlarmEntity?, onSave: (AlarmEntity) -> Unit, o
                     Text("Snooze", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                     Switch(checked = snooze, onCheckedChange = null, colors = perchSwitchColors())
                 }
+            }
+
+            // C8: a tone on shared storage can be unreadable (moved, revoked, or before first unlock); say so now.
+            val playable by produceState(true, sound) {
+                value = withContext(Dispatchers.IO) { sound == null || canOpen(context, sound!!) }
+            }
+            if (!playable) {
+                Text(
+                    "Perch can't open this sound, so the alarm will use the default tone.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
 
             if (initial != null) {
@@ -292,3 +315,6 @@ private fun UnitLabel(text: String) {
 }
 
 private fun twoDigits(n: Int) = n.toString().padStart(2, '0')
+
+private fun canOpen(context: Context, uri: String): Boolean =
+    runCatching { context.contentResolver.openAssetFileDescriptor(uri.toUri(), "r")?.use { true } ?: false }.getOrDefault(false)

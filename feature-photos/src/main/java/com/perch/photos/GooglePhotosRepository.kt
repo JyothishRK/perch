@@ -5,6 +5,8 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.StatFs
+import androidx.core.content.edit
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.ClearTokenRequest
@@ -67,7 +69,10 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
         class Failed(val message: String) : Auth
     }
 
-    private class ImportError(message: String) : Exception(message)
+    private class ImportError(message: String, val code: Int? = null) : Exception(message)
+
+    /** A download link was refused (403): picker baseUrls expire after about 60 min. */
+    private class LinkExpired : Exception()
 
     internal val dir = File(app.filesDir, "gphotos")
     private val client = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
@@ -82,7 +87,28 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
     private val _library = MutableStateFlow(Library())
     val library: StateFlow<Library> = _library.asStateFlow()
 
-    init { scope.launch { refreshLibrary() } }
+    // The picker session id outlives the process: if Perch is killed mid-import, the next start resumes it.
+    private val prefs = app.getSharedPreferences("gphotos_import", Context.MODE_PRIVATE)
+
+    init {
+        val pending = prefs.getString(KEY_SESSION, null)
+        job = scope.launch {
+            cleanStale(keepOrphans = pending != null)
+            refreshLibrary()
+            if (pending != null) runImport(pending)
+        }
+    }
+
+    /** Leftovers of a killed import: partial downloads, a half-written index, and (unless resuming) unindexed files. */
+    private fun cleanStale(keepOrphans: Boolean) {
+        val index = readIndexOrNull(dir)
+        val ids = index.orEmpty().map { safeId(it.id) }.toSet()
+        dir.listFiles().orEmpty().forEach { f ->
+            val stale = f.extension == "part" || f.name == "index.json.tmp" ||
+                (!keepOrphans && index != null && f.extension == "jpg" && f.nameWithoutExtension !in ids)
+            if (stale) f.delete()
+        }
+    }
 
     /** Interactive step, called from the UI: returns a consent PendingIntent when Google needs to ask. */
     suspend fun authorize(): Auth {
@@ -101,8 +127,11 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
     }
 
     fun startImport() {
-        if (job?.isActive == true) return
-        job = scope.launch { runImport() }
+        if (_status.value.running) return // an import is already going
+        status("Opening Google Photos…") // shows at once, even while waiting on a Remove all
+        val previous = job // a Remove all or the startup clean-up finishes first, instead of the tap being ignored
+        job = scope.launch { previous?.join(); runImport() }
+            .apply { invokeOnCompletion { if (_status.value.running) _status.value = Status() } } // stopped before it began
     }
 
     fun cancelImport() { job?.cancel() }
@@ -123,26 +152,64 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
         }
     }
 
-    private suspend fun runImport() {
+    /** A new import, or with [resumeId] the picker session a killed process left behind. */
+    /** True for a photo this repository downloaded, which [removePhoto] can delete. */
+    fun owns(uri: String): Boolean = uri.startsWith("file://${dir.absolutePath}/")
+
+    /** Deletes one downloaded photo and its index entry; null while an import runs, since it rewrites the index. */
+    fun removePhoto(uri: String): Job? {
+        if (_status.value.running || !owns(uri)) return null
+        val name = uri.substringAfterLast('/').removeSuffix(".jpg")
+        val previous = job
+        return scope.launch {
+            previous?.join()
+            writeIndex(dir, readIndex(dir).filterNot { safeId(it.id) == name })
+            File(dir, "$name.jpg").delete()
+            refreshLibrary()
+        }.also { job = it }
+    }
+
+    private suspend fun runImport(resumeId: String? = null) {
         val have = readIndex(dir).toMutableList()
         var added = 0
         var failed = 0
-        var sessionId: String? = null
+        var sessionId: String? = resumeId
         try {
-            status("Opening Google Photos…")
-            val session = parseSession(call("POST", "$API/sessions", "{}".toRequestBody(JSON)))
-            sessionId = session.id
-            openPicker(session.pickerUri ?: throw ImportError("Google Photos didn't return a picker link."))
-            status("Pick up to 2,000 photos in Google Photos, tap Done, then come back to Perch.")
+            val session = if (resumeId != null) {
+                status("Resuming your Google Photos import…")
+                try {
+                    parseSession(call("GET", "$API/sessions/$resumeId"))
+                } catch (e: ImportError) {
+                    if (!isSessionGone(e.code)) throw e
+                    sessionId = null
+                    _status.value = Status() // the session expired meanwhile: nothing to resume
+                    return
+                }
+            } else {
+                status("Opening Google Photos…")
+                parseSession(call("POST", "$API/sessions", "{}".toRequestBody(JSON))).also {
+                    sessionId = it.id
+                    prefs.edit { putString(KEY_SESSION, it.id) }
+                    openPicker(it.pickerUri ?: throw ImportError("Google Photos didn't return a picker link."))
+                }
+            }
             waitForPick(session)
 
             status("Getting the list of picked photos…")
             val todo = itemsToDownload(listPicked(session.id), have.map { it.id }.toSet())
+            var urls = todo.associate { it.id to it.baseUrl.orEmpty() }
             dir.mkdirs()
             todo.forEachIndexed { i, item ->
                 currentCoroutineContext().ensureActive()
                 status("Downloading ${i + 1} of ${todo.size}")
-                if (download(item)) {
+                val ok = try {
+                    download(item.id, urls[item.id])
+                } catch (e: LinkExpired) {
+                    // Links expire after about an hour: list the session again for fresh ones, then retry this photo once.
+                    urls = listPicked(session.id).associate { it.id to it.baseUrl.orEmpty() }
+                    try { download(item.id, urls[item.id]) } catch (e: LinkExpired) { throw ImportError(LINKS_REFUSED) }
+                }
+                if (ok) {
                     have += GPhoto(item.id, item.createTime, item.filename)
                     added++
                     if (added % 20 == 0) { writeIndex(dir, have); refreshLibrary() }
@@ -165,6 +232,7 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
             withContext(NonCancellable) {
                 if (added > 0) writeIndex(dir, have)
                 refreshLibrary()
+                prefs.edit { remove(KEY_SESSION) }
                 sessionId?.let { id -> runCatching { call("DELETE", "$API/sessions/$id") } }
             }
         }
@@ -173,13 +241,28 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
     private suspend fun waitForPick(first: PickerSession) {
         var s = first
         var deadline = System.currentTimeMillis() + (s.timeoutInMs ?: DEFAULT_TIMEOUT_MS)
+        var failures = 0
         while (!s.mediaItemsSet) {
-            if (System.currentTimeMillis() >= deadline || s.timeoutInMs == 0L) {
+            val left = deadline - System.currentTimeMillis()
+            if (left <= 0 || s.timeoutInMs == 0L) {
                 throw ImportError("Timed out waiting for your pick. Tap Add photos to try again.")
             }
+            status(pickWaitMessage(left))
             // ponytail: polls while backgrounded too (the user is in the browser); a resume nudge polls at once.
-            withTimeoutOrNull(s.pollIntervalMs ?: DEFAULT_POLL_MS) { nudge.receive() }
-            s = parseSession(call("GET", "$API/sessions/${s.id}"))
+            withTimeoutOrNull(if (failures == 0) s.pollIntervalMs ?: DEFAULT_POLL_MS else pollBackoffMs(failures)) { nudge.receive() }
+            // A network blip or a 5xx/429 while the user is in the picker must not lose the pick: back off and poll again.
+            s = try {
+                parseSession(call("GET", "$API/sessions/${s.id}")).also { failures = 0 }
+            } catch (e: IOException) {
+                currentCoroutineContext().ensureActive()
+                failures++
+                continue
+            } catch (e: ImportError) {
+                if (isSessionGone(e.code)) throw ImportError(PICKER_CLOSED)
+                if (!isTransient(e.code)) throw e
+                failures++
+                continue
+            }
             s.timeoutInMs?.let { deadline = System.currentTimeMillis() + it }
         }
     }
@@ -197,13 +280,16 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
     }
 
     /** False for a per-item failure (skipped); throws for auth/network problems that stop the import. */
-    private suspend fun download(item: PickedItem): Boolean {
-        val target = File(dir, "${safeId(item.id)}.jpg")
+    private suspend fun download(id: String, baseUrl: String?): Boolean {
+        val target = File(dir, "${safeId(id)}.jpg")
         if (target.exists()) return true
-        send { t -> Request.Builder().url("${item.baseUrl}=w2048-h2048").header("Authorization", "Bearer $t").build() }.use { r ->
-            if (r.code == 401 || r.code == 403) throw ImportError(httpMessage(r.code))
+        if (baseUrl.isNullOrEmpty()) return false
+        if (StatFs(dir.path).availableBytes < MIN_FREE_BYTES) throw ImportError(LOW_SPACE)
+        send { t -> Request.Builder().url("$baseUrl=w$MAX_PX-h$MAX_PX").header("Authorization", "Bearer $t").build() }.use { r ->
+            if (r.code == 401) throw ImportError(httpMessage(r.code))
+            if (r.code == 403) throw LinkExpired() // not the Cloud-setup 403: session calls already worked
             if (!r.isSuccessful) { PerchLog.w(TAG, "download HTTP ${r.code}"); return false }
-            val tmp = File(dir, "${safeId(item.id)}.part")
+            val tmp = File(dir, "${safeId(id)}.part")
             try {
                 val out = try { tmp.outputStream() } catch (e: IOException) { throw ImportError(STORAGE_FULL) }
                 out.use {
@@ -226,7 +312,7 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
         send { t -> Request.Builder().url(url).header("Authorization", "Bearer $t").method(method, body).build() }.use { r ->
             if (!r.isSuccessful) {
                 PerchLog.w(TAG, "$method ${url.substringBefore('?').substringAfter(API)} HTTP ${r.code}")
-                throw ImportError(httpMessage(r.code))
+                throw ImportError(httpMessage(r.code), r.code)
             }
             return r.body.string()
         }
@@ -262,7 +348,7 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
     }
 
     private fun httpMessage(code: Int) = when (code) {
-        401 -> "Google sign-in expired. Tap Add photos again."
+        401 -> SIGN_IN_EXPIRED
         403 -> "Google refused access (403). In Google Cloud, check that the Photos Picker API is enabled and that your " +
             "Google account is listed as a test user on the OAuth consent screen."
         429 -> "Google Photos is rate limiting. Try again in a few minutes."
@@ -279,7 +365,7 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
         } catch (e: Exception) {
             throw ImportError(authMessage(e))
         }
-        if (r.hasResolution()) throw ImportError("Google needs you to sign in again. Tap Add photos.")
+        if (r.hasResolution()) throw ImportError(SIGN_IN_EXPIRED)
         remember(r)
         return token ?: throw ImportError("Google didn't return an access token.")
     }
@@ -319,9 +405,17 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
         const val SCOPE = "https://www.googleapis.com/auth/photospicker.mediaitems.readonly"
         private const val API = "https://photospicker.googleapis.com/v1"
         private const val TAG = "GooglePhotos"
+        private const val KEY_SESSION = "session_id"
         private const val DEFAULT_POLL_MS = 5_000L
         private const val DEFAULT_TIMEOUT_MS = 30 * 60_000L
         private const val TOKEN_REUSE_MS = 10 * 60_000L
+        private const val PICKER_CLOSED = "The Google Photos picker was closed or expired. Tap Add photos to try again."
+        private const val LINKS_REFUSED = "Google Photos stopped sharing the picked photos. Tap Add photos to pick them again."
+        /** One message for every flavour of lapsed consent (Testing-mode consent screens lapse after 7 days). */
+        private const val SIGN_IN_EXPIRED = "Google sign-in expired. Tap Add photos to sign in again."
+        private const val MAX_PX = 1920 // a phone screen; owner decision Q10
+        private const val MIN_FREE_BYTES = 500L * 1024 * 1024
+        private const val LOW_SPACE = "Less than 500 MB is free on this phone, so Perch stopped downloading. Free up space, then tap Add photos."
         private const val STORAGE_FULL = "Phone storage is full. Free up space, then tap Add photos to continue."
         private val JSON = "application/json".toMediaType()
 
@@ -329,6 +423,7 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
             CommonStatusCodes.DEVELOPER_ERROR ->
                 "Google sign-in isn't set up for this app. In Google Cloud, create an OAuth client of type Android " +
                     "for package com.perch.app with this app's SHA-1, and enable the Photos Picker API."
+            CommonStatusCodes.SIGN_IN_REQUIRED -> SIGN_IN_EXPIRED
             CommonStatusCodes.NETWORK_ERROR -> "No network connection to Google."
             CommonStatusCodes.CANCELED -> "Google sign-in was cancelled."
             null -> "Google sign-in failed (${e.javaClass.simpleName})."

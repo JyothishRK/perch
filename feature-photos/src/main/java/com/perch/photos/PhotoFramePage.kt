@@ -3,12 +3,15 @@ package com.perch.photos
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
-import android.text.format.DateFormat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
@@ -17,8 +20,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -35,7 +42,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -43,8 +52,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import coil3.request.SuccessResult
 import com.perch.core.ui.NumeralStyle
 import com.perch.core.ui.PageScaffold
+import com.perch.core.time.rememberTimeFormatter
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -55,14 +66,15 @@ fun PhotoFramePage(vm: PhotoViewModel = hiltViewModel(), onLongPress: (() -> Uni
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.setResumed(true) }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { vm.setResumed(false) }
     val state by vm.state.collectAsStateWithLifecycle()
+    val hidden by vm.hidden.collectAsStateWithLifecycle()
 
     PageScaffold(showCornerClock = false) {
-        when (val s = state) {
-            PhotoUiState.Loading -> Unit
+        if (hidden) HiddenTile(vm) else when (val s = state) {
+            PhotoUiState.Loading -> Loading()
             is PhotoUiState.Empty -> if (s.google) GoogleEmptyTile(vm.google) else EmptyTile(s.noPermission, vm)
             is PhotoUiState.Showing -> Frame(s.photo, vm, onLongPress)
         }
-        if (state !is PhotoUiState.Empty) ClockPill(vm, Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 24.dp))
+        if (hidden || state !is PhotoUiState.Empty) ClockPill(vm, Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 24.dp))
     }
 }
 
@@ -70,13 +82,16 @@ fun PhotoFramePage(vm: PhotoViewModel = hiltViewModel(), onLongPress: (() -> Uni
 private fun Frame(photo: Photo, vm: PhotoViewModel, onLongPress: (() -> Unit)?) {
     val context = LocalContext.current
     val loader = remember { photoImageLoader(context) }
-    // Preload the next photo before swapping so the cross-fade never shows a blank frame.
+    // Preload the next photo with the exact request AsyncImage uses (memory-cache hit), so the cross-fade never
+    // starts blank; a photo that won't decode is skipped rather than shown as black.
     var shown by remember { mutableStateOf<Photo?>(null) }
     LaunchedEffect(photo) {
-        runCatching { loader.execute(photoRequest(context, photo)) }
-        shown = photo
+        if (loader.execute(photoRequest(context, photo)) is SuccessResult) { vm.onShown(); shown = photo }
+        else if (!vm.onBroken()) shown = photo
     }
     var overlay by remember { mutableStateOf(true) }
+    var confirmRemove by remember { mutableStateOf(false) }
+    val importing by vm.google.status.collectAsStateWithLifecycle()
     var drag by remember { mutableStateOf(0f) }
 
     Box(
@@ -91,21 +106,66 @@ private fun Frame(photo: Photo, vm: PhotoViewModel, onLongPress: (() -> Unit)?) 
             },
     ) {
         Crossfade(shown, animationSpec = tween(1000), label = "photo") { p ->
-            if (p != null) AsyncImage(model = p.uri, contentDescription = null, imageLoader = loader, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            if (p == null) Loading() else AsyncImage(model = remember(p) { photoRequest(context, p) }, contentDescription = null, imageLoader = loader, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
         if (overlay) {
             val caption = listOfNotNull(photo.album.ifEmpty { null }, photo.dateTaken?.let(::formatDate), photo.place).joinToString(" · ")
             Column(
                 Modifier.align(Alignment.BottomStart).fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xAA000000)), startY = 600f)),
-                verticalArrangement = androidx.compose.foundation.layout.Arrangement.Bottom,
+                verticalArrangement = Arrangement.Bottom,
             ) {
-                Text(
-                    caption,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(start = 28.dp, bottom = 20.dp),
-                )
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 28.dp, end = 24.dp, bottom = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        caption,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Pill("Hide photos") { vm.setHidden(true) }
+                    // Removing rewrites the index, which a running import also does: offer it once that's done.
+                    if (vm.canRemove(photo) && !importing.running) Pill("Remove") { confirmRemove = true }
+                }
             }
+        }
+    }
+    if (confirmRemove) AlertDialog(
+        onDismissRequest = { confirmRemove = false },
+        title = { Text("Remove this photo?") },
+        text = { Text("This deletes the copy on this phone. Your Google Photos library isn't touched.") },
+        confirmButton = { TextButton({ confirmRemove = false; vm.remove(photo) }) { Text("Remove") } },
+        dismissButton = { TextButton({ confirmRemove = false }) { Text("Cancel") } },
+    )
+}
+
+/** A small button on the photo, styled like the clock pill. */
+@Composable
+private fun Pill(label: String, onClick: () -> Unit) {
+    Text(
+        label,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onBackground,
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0x99000000))
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+    )
+}
+
+/** Neutral tile shown while "Hide photos" is on. */
+@Composable
+private fun HiddenTile(vm: PhotoViewModel) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surface).padding(horizontal = 40.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("Photos hidden", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onBackground)
+            Spacer(Modifier.height(20.dp))
+            Button({ vm.setHidden(false) }) { Text("Show photos") }
         }
     }
 }
@@ -120,15 +180,22 @@ private fun formatDate(millis: Long): String {
 
 @Composable
 private fun ClockPill(vm: PhotoViewModel, modifier: Modifier) {
-    val context = LocalContext.current
     val now by vm.clock.now.collectAsStateWithLifecycle()
-    val fmt = remember { DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm") }
+    val fmt = rememberTimeFormatter()
     Text(
         now.format(fmt),
         style = NumeralStyle.copy(fontSize = 22.sp),
         color = MaterialTheme.colorScheme.onBackground,
         modifier = modifier.clip(RoundedCornerShape(50)).background(Color(0x99000000)).padding(horizontal = 14.dp, vertical = 4.dp),
     )
+}
+
+/** A quiet spinner instead of a black screen while the first photo loads. */
+@Composable
+private fun Loading() {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(Modifier.size(32.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, strokeWidth = 3.dp)
+    }
 }
 
 @Composable
@@ -163,6 +230,8 @@ private fun EmptyTile(noPermission: Boolean, vm: PhotoViewModel) {
                     else -> permission.launch(readImagesPermission)
                 }
             }) { Text(if (!noPermission) "Choose folder" else if (denied) "Open settings" else "Allow access") }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(vm::useGoogle) { Text("Use Google Photos") }
         }
     }
 }

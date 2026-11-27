@@ -16,6 +16,19 @@ class UsageParsingTest {
         assertEquals(UsageWindow(12.0, Instant.parse("2026-12-01T09:00:00Z")), u.weekly)
     }
 
+    // Shape reported by the community (E2). Real accounts must confirm utilization is a percent
+    // (37.0 = 37%), not a 0..1 fraction: check once against claude.ai > Usage on the device.
+    @Test fun communityReportedBody() {
+        val u = parseUsage(
+            """{"five_hour":{"utilization":37.0,"resets_at":"2025-11-04T04:59:59.943648+00:00"},
+               "seven_day":{"utilization":26.0,"resets_at":"2025-11-06T03:59:59.943679+00:00"},
+               "seven_day_oauth_apps":null,"seven_day_opus":{"utilization":0.0,"resets_at":null},
+               "iguana_necktie":null,"extra_usage":null}""",
+        )!!
+        assertEquals(37.0, u.session!!.percent, 0.0)
+        assertEquals(26.0, u.weekly!!.percent, 0.0)
+    }
+
     @Test fun missingAndNullFields() {
         val u = parseUsage("""{"five_hour":{"utilization":5,"resets_at":null},"seven_day":null}""")!!
         assertEquals(UsageWindow(5.0, null), u.session)
