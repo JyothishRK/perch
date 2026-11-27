@@ -363,18 +363,20 @@ internal fun sessionKeyFrom(cookies: String?): String? = cookies?.split(';')
     ?.takeIf { it.isNotBlank() }
 
 private val LOGIN_LINK_HOSTS = listOf("claude.ai", "anthropic.com")
-private val NAV_HOSTS = LOGIN_LINK_HOSTS + listOf("accounts.google.com", "google.com")
+
+/** Exact hosts, no subdomain wildcard: claude.ai, Anthropic's site (legal links) and Google's sign-in page. */
+private val NAV_HOSTS = setOf("claude.ai", "www.claude.ai", "anthropic.com", "www.anthropic.com", "accounts.google.com")
 
 private fun hostIn(host: String?, hosts: List<String>): Boolean =
     host != null && hosts.any { host == it || host.endsWith(".$it") }
 
 /**
- * Top-level navigation the login WebView may follow: https on claude.ai/anthropic.com, plus Google's
- * sign-in hosts so the "Google doesn't work here" banner can show. Everything else is dropped.
+ * Top-level navigation the login WebView may follow: https on the exact [NAV_HOSTS]. Google's
+ * sign-in host is there so the "Google doesn't work here" banner can show. Everything else is dropped.
  */
 internal fun isAllowedLoginUrl(url: String?): Boolean {
     val uri = runCatching { URI(url?.trim()) }.getOrNull() ?: return false
-    return uri.scheme.equals("https", true) && hostIn(uri.host?.lowercase(), NAV_HOSTS)
+    return uri.scheme.equals("https", true) && uri.host?.lowercase() in NAV_HOSTS
 }
 
 private fun hostOf(url: String?): String? = runCatching { URI(url?.trim()).host?.lowercase() }.getOrNull()
