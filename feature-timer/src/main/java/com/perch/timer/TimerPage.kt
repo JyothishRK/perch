@@ -51,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -87,7 +88,10 @@ import com.perch.core.ui.perchSwitchColors
 import com.perch.core.time.formatTime
 import com.perch.core.time.rememberIs24Hour
 import com.perch.core.time.rememberTimeFormatter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.DateFormatSymbols
 
 private const val DEFAULT_LABEL = "Focus"
@@ -110,24 +114,32 @@ fun TimerPage(onOpenSettings: (() -> Unit)? = null, vm: TimerViewModel = hiltVie
     }
     val started = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.STARTED)
 
+    LaunchedEffect(vm) { vm.errors.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() } } // M7
+    val scope = rememberCoroutineScope()
     // Permissions: re-checked on every resume (the user may come back from Settings).
-    var missing by remember { mutableStateOf(missingPermissions(context)) }
-    fun oemPending() = isAggressiveOem() && !isOemStepConfirmed(context)
-    var reliabilityHint by remember { mutableStateOf(oemPending()) }
+    var missing by remember { mutableStateOf(emptyList<Missing>()) }
+    var reliabilityHint by remember { mutableStateOf(false) }
     var showSetupPrompt by remember { mutableStateOf(false) }
+    /** M7: the checks are binder calls and the hint a prefs read from disk, so they run on IO. */
+    fun refreshMissing() = scope.launch {
+        val (m, hint) = withContext(Dispatchers.IO) { missingPermissions(context) to (isAggressiveOem() && !isOemStepConfirmed(context)) }
+        missing = m
+        reliabilityHint = hint
+    }
     LifecycleResumeEffect(Unit) {
-        missing = missingPermissions(context)
-        reliabilityHint = oemPending()
+        refreshMissing()
         onPauseOrDispose {}
     }
     var askedNotifications by rememberSaveable { mutableStateOf(false) }
     var askedFullScreen by rememberSaveable { mutableStateOf(false) }
     var showFullScreenPrompt by remember { mutableStateOf(false) }
     val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        missing = missingPermissions(context)
-        if (Missing.FULL_SCREEN in missing && !askedFullScreen) {
-            askedFullScreen = true
-            showFullScreenPrompt = true
+        scope.launch {
+            refreshMissing().join()
+            if (Missing.FULL_SCREEN in missing && !askedFullScreen) {
+                askedFullScreen = true
+                showFullScreenPrompt = true
+            }
         }
     }
     /** Called on alarm / timer creation: ask once per page session for what's missing. */
@@ -137,7 +149,7 @@ fun TimerPage(onOpenSettings: (() -> Unit)? = null, vm: TimerViewModel = hiltVie
         if (needsRuntime && !askedNotifications) {
             askedNotifications = true
             notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else if (Missing.FULL_SCREEN in missingPermissions(context) && !askedFullScreen) {
+        } else if (Missing.FULL_SCREEN in missing && !askedFullScreen) {
             askedFullScreen = true
             showFullScreenPrompt = true
         }
@@ -176,7 +188,7 @@ fun TimerPage(onOpenSettings: (() -> Unit)? = null, vm: TimerViewModel = hiltVie
                 Notice(firstMissing.message, notice) {
                     TextButton(onClick = {
                         firstMissing.fix(context)
-                        missing = missingPermissions(context)
+                        refreshMissing()
                     }) { Text(firstMissing.action) }
                 }
             } else if (hint) {
@@ -186,7 +198,7 @@ fun TimerPage(onOpenSettings: (() -> Unit)? = null, vm: TimerViewModel = hiltVie
                         onOpenSettings?.invoke() ?: context.openSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()))
                     }) { Text("Set up") }
                     TextButton(onClick = {
-                        setOemStepConfirmed(context, true)
+                        scope.launch(Dispatchers.IO) { setOemStepConfirmed(context, true) }
                         reliabilityHint = false
                     }) { Text("Dismiss") }
                 }
@@ -233,7 +245,12 @@ fun TimerPage(onOpenSettings: (() -> Unit)? = null, vm: TimerViewModel = hiltVie
                 askPermissions()
                 vm.saveAlarm(it)
                 confirm(it)
-                if (takeSetupPrompt(context)) showSetupPrompt = true
+                scope.launch {
+                    if (withContext(Dispatchers.IO) { takeSetupPrompt(context) }) {
+                        refreshMissing().join()
+                        showSetupPrompt = true
+                    }
+                }
                 addingAlarm = false
                 editing = null
             },
@@ -258,7 +275,7 @@ fun TimerPage(onOpenSettings: (() -> Unit)? = null, vm: TimerViewModel = hiltVie
         )
     }
     if (showSetupPrompt) {
-        val items = missingPermissions(context).map { it.label } + if (oemPending()) listOf("Auto launch") else emptyList()
+        val items = missing.map { it.label } + if (reliabilityHint) listOf("Auto launch") else emptyList()
         AlertDialog(
             onDismissRequest = { showSetupPrompt = false },
             title = { Text("Make sure your alarms ring") },
@@ -266,7 +283,7 @@ fun TimerPage(onOpenSettings: (() -> Unit)? = null, vm: TimerViewModel = hiltVie
             confirmButton = {
                 TextButton(onClick = {
                     showSetupPrompt = false
-                    onOpenSettings?.invoke() ?: missingPermissions(context).firstOrNull()?.fix(context)
+                    onOpenSettings?.invoke() ?: missing.firstOrNull()?.fix(context)
                 }) { Text("Set up") }
             },
             dismissButton = { TextButton(onClick = { showSetupPrompt = false }) { Text("Later") } },
@@ -312,7 +329,8 @@ private fun TimerPane(
     val running = timer?.endAt != null
     val total = timer?.totalMs ?: DEFAULT_MINUTES * 60_000L
     // Always derived from the stored end time; the loop only refreshes the display, once per shown second (C19).
-    val remaining by produceState(timer?.remainingAt(System.currentTimeMillis()) ?: total, timer, ticking) {
+    // PF-03: read only in the ring's draw lambda and the Countdown leaf, so a tick doesn't recompose the pane.
+    val remaining = produceState(timer?.remainingAt(System.currentTimeMillis()) ?: total, timer, ticking) {
         while (ticking && timer?.endAt != null) {
             val r = timer.remainingAt(System.currentTimeMillis())
             value = r
@@ -321,7 +339,6 @@ private fun TimerPane(
         }
         value = timer?.remainingAt(System.currentTimeMillis()) ?: total
     }
-    val fraction = if (total > 0) remaining.toFloat() / total else 0f
     val colors = MaterialTheme.colorScheme
     val progress = colors.primary
     val track = colors.surface
@@ -344,6 +361,7 @@ private fun TimerPane(
                         val stroke = 6.dp.toPx()
                         inset(stroke / 2) {
                             drawArc(track, 0f, 360f, useCenter = false, style = Stroke(stroke))
+                            val fraction = if (total > 0) remaining.value.toFloat() / total else 0f
                             drawArc(progress, -90f, 360f * fraction, useCenter = false, style = Stroke(stroke, cap = StrokeCap.Round))
                         }
                     }
@@ -354,20 +372,14 @@ private fun TimerPane(
                             color = colors.onSurfaceVariant,
                             maxLines = 1,
                         )
-                        val big = remaining >= 3_600_000
-                        Text(
-                            formatDuration(remaining),
-                            style = NumeralStyle.copy(
-                                fontSize = (if (big) 56 else 72).sp * scale,
-                                lineHeight = (if (big) 64 else 80).sp * scale,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
+                        Countdown(
+                            remaining = { remaining.value },
+                            scale = scale,
                             color = when {
                                 running -> colors.primary
                                 timer != null -> colors.onSurfaceVariant
                                 else -> colors.onBackground
                             },
-                            maxLines = 1,
                         )
                         Text("of ${formatDuration(total)}", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
                     }
@@ -390,6 +402,23 @@ private fun TimerPane(
             }
         }
     }
+}
+
+/** The ticking time: the only part of the timer pane that recomposes each second (PF-03). */
+@Composable
+private fun Countdown(remaining: () -> Long, scale: Float, color: Color) {
+    val r = remaining()
+    val big = r >= 3_600_000
+    Text(
+        formatDuration(r),
+        style = NumeralStyle.copy(
+            fontSize = (if (big) 56 else 72).sp * scale,
+            lineHeight = (if (big) 64 else 80).sp * scale,
+            fontWeight = FontWeight.SemiBold,
+        ),
+        color = color,
+        maxLines = 1,
+    )
 }
 
 /** Ms until [remainingMs] crosses the next whole second, which is when [formatDuration] (rounding up) changes. */

@@ -15,12 +15,10 @@ import com.perch.core.log.PerchLog
 import com.perch.core.time.ClockTicker
 import com.perch.core.time.formatTime
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -28,6 +26,16 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val TAG = "AlarmScheduler"
+
+/**
+ * M8: runs [record] and then [arm], even if [record] fails or the caller is cancelled meanwhile, since an
+ * unarmed snooze would never ring. Returns the [record] failure, or null.
+ */
+internal suspend fun recordThenArm(record: suspend () -> Unit, arm: () -> Unit): Throwable? = withContext(NonCancellable) {
+    val failure = runCatching { record() }.exceptionOrNull()
+    arm()
+    failure
+}
 internal const val ACTION_FIRE = "com.perch.timer.FIRE"
 internal const val EXTRA_KIND = "kind"
 internal const val EXTRA_ID = "id"
@@ -56,9 +64,6 @@ class AlarmScheduler @Inject constructor(
     private val ticker: ClockTicker,
 ) {
     private val am = context.getSystemService(AlarmManager::class.java)
-
-    /** For writes that must outlive the caller: the ring service stops right after Snooze / +1 min. */
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** Serialises re-arming and fires (LOCKED_BOOT and BOOT arrive close together). */
     private val lock = Mutex()
@@ -107,6 +112,7 @@ class AlarmScheduler @Inject constructor(
      * (C3: a one-shot is turned off instead of silently moving to tomorrow). An expired timer rings at once.
      */
     suspend fun rescheduleAll(afterBoot: Boolean = false, clockChanged: Boolean = false) = lock.withLock {
+        reportLostRing()
         val now = now()
         // A clock change clears nothing: AlarmManager still delivers alarms that are now in the past, so ring them.
         fun late(at: Long?) = lateness(at, now).let { if (clockChanged && it == Lateness.MISSED) Lateness.RING_NOW else it }
@@ -114,7 +120,7 @@ class AlarmScheduler @Inject constructor(
             a.snoozeUntil?.let { s ->
                 if (late(s) == Lateness.MISSED) {
                     dao.setSnoozeUntil(a.id, null)
-                    notifyMissed(a, s)
+                    notifyMissed(a.id, a.label, s)
                 } else {
                     set(s, snoozePi(a.id))
                 }
@@ -124,7 +130,7 @@ class AlarmScheduler @Inject constructor(
                 Lateness.ON_TIME -> schedule(a) // recomputed, so a time-zone change moves it to the new local time
                 Lateness.RING_NOW -> set(a.nextAt!!, alarmPi(a.id)) // in the past: fires immediately
                 Lateness.MISSED -> {
-                    notifyMissed(a, a.nextAt!!)
+                    notifyMissed(a.id, a.label, a.nextAt!!)
                     if (a.days == 0) {
                         dao.disableAlarm(a.id)
                         cancel(alarmPi(a.id))
@@ -143,9 +149,19 @@ class AlarmScheduler @Inject constructor(
         }
     }
 
+    /** M8: a ring cut off by process death (OEM killer, low memory, reboot) is reported instead of lost silently. */
+    fun reportLostRing() {
+        val lost = runCatching { RingService.takeLostRing(context) }.onFailure { PerchLog.e(TAG, "reading the saved ring failed", it) }.getOrNull()
+        lost?.let { notifyMissed(it.alarmId, it.label, it.startedAt, "It stopped ringing because Perch was stopped.") }
+    }
+
     /** Called when an alarm fires: repeating -> schedule next, one-shot -> disable. null = stale, don't ring. */
     suspend fun onAlarmFired(id: Int): AlarmEntity? = lock.withLock {
         val a = dao.alarm(id)?.takeIf { it.enabled } ?: return@withLock null
+        if (isAlreadyHandledFire(a.nextAt, now())) {
+            PerchLog.i(TAG, "alarm $id fired again after it moved on to ${Instant.ofEpochMilli(a.nextAt!!)}; not ringing twice")
+            return@withLock null
+        }
         if (a.days == 0) dao.disableAlarm(id) else schedule(a)
         a
     }
@@ -166,21 +182,24 @@ class AlarmScheduler @Inject constructor(
         return t
     }
 
-    /** Arms the snooze first (AlarmManager is synchronous), then records it so it shows and survives reboot. */
-    fun snooze(ring: Ring) {
+    /**
+     * M8: records the snooze (so it shows and survives a reboot), then arms it. The ring service stays up
+     * until this returns, so the write isn't lost with the process; a failed write still arms the snooze.
+     */
+    suspend fun snooze(ring: Ring) {
         val at = now() + SNOOZE_MS
         val id = ring.alarmId
         if (id == null) {
             set(at, firePi(KIND_SNOOZE, LEGACY_SNOOZE_RC) { putExtra(EXTRA_LABEL, ring.label).putExtra(EXTRA_SOUND, ring.soundUri) })
             return
         }
-        set(at, snoozePi(id))
-        appScope.launch { dao.setSnoozeUntil(id, at) }
+        recordThenArm({ dao.setSnoozeUntil(id, at) }, { set(at, snoozePi(id)) })
+            ?.let { PerchLog.e(TAG, "couldn't record the snooze of alarm $id; armed anyway", it) }
     }
 
-    /** C11: "+1 min" on a finished timer. Leaves a timer the user started meanwhile alone. */
-    fun addMinute(label: String) {
-        appScope.launch { if (dao.timer() == null) startTimer(label, 60_000) }
+    /** C11: "+1 min" on a finished timer. Leaves a timer the user started meanwhile alone. The ring service waits for it. */
+    suspend fun addMinute(label: String) {
+        if (dao.timer() == null) startTimer(label, 60_000)
     }
 
     suspend fun cancelSnooze(alarmId: Int) {
@@ -227,8 +246,13 @@ class AlarmScheduler @Inject constructor(
 
     /** C3: the alarm could not ring (phone off, or Perch stopped by the system); say so instead of staying silent. */
     @SuppressLint("MissingPermission") // checked by areNotificationsEnabled; a failure is logged
-    private fun notifyMissed(a: AlarmEntity, atMs: Long) {
-        PerchLog.w(TAG, "alarm ${a.id} missed (was due ${Instant.ofEpochMilli(atMs)})")
+    private fun notifyMissed(
+        id: Int,
+        label: String,
+        atMs: Long,
+        why: String = "It couldn't ring because the phone was off or Perch was stopped.",
+    ) {
+        PerchLog.w(TAG, "alarm $id missed (was due ${Instant.ofEpochMilli(atMs)})")
         try {
             val nm = NotificationManagerCompat.from(context)
             if (!nm.areNotificationsEnabled()) return
@@ -241,13 +265,13 @@ class AlarmScheduler @Inject constructor(
             val n = NotificationCompat.Builder(context, CHANNEL_MISSED)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                 .setColor(com.perch.core.ui.PerchColors.Blue.toArgb())
-                .setContentTitle("Missed alarm: ${a.label.ifBlank { "Alarm" }} at $time")
-                .setContentText("It couldn't ring because the phone was off or Perch was stopped.")
+                .setContentTitle("Missed alarm: ${label.ifBlank { "Alarm" }} at $time")
+                .setContentText(why)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setContentIntent(open)
                 .setAutoCancel(true)
                 .build()
-            nm.notify(MISSED_ID_BASE + a.id, n)
+            nm.notify(MISSED_ID_BASE + id, n) // a timer's saved ring has id 0
         } catch (e: Exception) {
             PerchLog.e(TAG, "missed-alarm notification failed", e)
         }

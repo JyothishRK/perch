@@ -32,6 +32,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -53,6 +55,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -133,19 +136,22 @@ internal fun AlarmEditor(initial: AlarmEntity?, defaultSound: String?, onSave: (
             onSave(base.copy(hour = hour, minute = minute, label = label.trim(), days = days, soundUri = sound, snooze = snooze, enabled = true))
         },
     ) {
-        Row(Modifier.weight(0.45f).fillMaxHeight(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            if (is24h) {
-                Wheel(24, hour, { hour = it }, ::twoDigits, "Hour")
-            } else {
-                val (h12, pm) = to12h(hour)
-                Wheel(12, h12 - 1, { hour = to24h(it + 1, pm) }, { "${it + 1}" }, "Hour")
-            }
-            Colon()
-            Wheel(60, minute, { minute = it }, ::twoDigits, "Minute")
-            if (!is24h) {
-                val amPm = remember(locale) { DateFormatSymbols.getInstance(locale).amPmStrings }
-                val (h12, pm) = to12h(hour)
-                Wheel(2, if (pm) 1 else 0, { hour = to24h(h12, it == 1) }, { amPm[it] }, "AM or PM", loop = false)
+        // AX-11: a time reads hour then minute in every locale; don't mirror the wheels in RTL.
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Row(Modifier.weight(0.45f).fillMaxHeight(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                if (is24h) {
+                    Wheel(24, hour, { hour = it }, ::twoDigits, "Hour")
+                } else {
+                    val (h12, pm) = to12h(hour)
+                    Wheel(12, h12 - 1, { hour = to24h(it + 1, pm) }, { "${it + 1}" }, "Hour")
+                }
+                Colon()
+                Wheel(60, minute, { minute = it }, ::twoDigits, "Minute")
+                if (!is24h) {
+                    val amPm = remember(locale) { DateFormatSymbols.getInstance(locale).amPmStrings }
+                    val (h12, pm) = to12h(hour)
+                    Wheel(2, if (pm) 1 else 0, { hour = to24h(h12, it == 1) }, { amPm[it] }, "AM or PM", loop = false)
+                }
             }
         }
         Column(
@@ -230,11 +236,13 @@ internal fun CustomTimerEditor(onStart: (label: String, minutes: Int) -> Unit, o
         onCancel = onCancel,
         onConfirm = { onStart(label.trim().ifBlank { "Timer" }, total) },
     ) {
-        Row(Modifier.weight(0.45f).fillMaxHeight(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            Wheel(24, hours, { hours = it }, { "$it" }, "Hours")
-            UnitLabel("h")
-            Wheel(60, minutes, { minutes = it }, ::twoDigits, "Minutes")
-            UnitLabel("min")
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) { // AX-11
+            Row(Modifier.weight(0.45f).fillMaxHeight(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                Wheel(24, hours, { hours = it }, { "$it" }, "Hours")
+                UnitLabel("h")
+                Wheel(60, minutes, { minutes = it }, ::twoDigits, "Minutes")
+                UnitLabel("min")
+            }
         }
         Column(Modifier.weight(0.55f).fillMaxHeight().imePadding().verticalScroll(rememberScrollState())) {
             LabelField(label, { label = it }, placeholder = "Timer")
