@@ -53,6 +53,14 @@ class GooglePhotosIndexTest {
         assertEquals("a_b_c", safeId("a/b.c"))
     }
 
+    @Test fun pollRetryRules() {
+        assertEquals(listOf(5_000L, 10_000L, 20_000L, 40_000L, 60_000L, 60_000L), (1..6).map(::pollBackoffMs))
+        assertTrue(isSessionGone(404) && isSessionGone(400) && !isSessionGone(500) && !isSessionGone(null))
+        assertTrue(isTransient(429) && isTransient(503) && !isTransient(403) && !isTransient(null))
+        assertTrue(pickWaitMessage(29 * 60_000L + 1).endsWith("30 min left."))
+        assertTrue(pickWaitMessage(1).endsWith("1 min left."))
+    }
+
     @Test fun agoLabels() {
         val today = LocalDate.of(2026, 11, 26)
         assertEquals("5 years ago", agoLabel(LocalDate.of(2021, 3, 12), today))

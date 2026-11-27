@@ -75,6 +75,21 @@ internal fun indexToJson(photos: List<GPhoto>): String = buildJsonArray {
 internal fun itemsToDownload(picked: List<PickedItem>, have: Set<String>): List<PickedItem> =
     picked.filter { it.isPhoto && it.baseUrl != null && it.id !in have }.distinctBy { it.id }
 
+/** Poll wait after [failures] failed polls in a row: 5 s, 10 s, 20 s, ... capped at 60 s. */
+internal fun pollBackoffMs(failures: Int): Long = (5_000L shl (failures - 1).coerceIn(0, 4)).coerceAtMost(60_000L)
+
+/** A session call failed because the session is gone: closed, expired or deleted. */
+internal fun isSessionGone(code: Int?): Boolean = code == 400 || code == 404 || code == 410
+
+/** Worth retrying: rate limiting or a server-side error. */
+internal fun isTransient(code: Int?): Boolean = code == 429 || (code != null && code in 500..599)
+
+/** Shown while waiting for the user to finish picking, with the time the session has left. */
+internal fun pickWaitMessage(remainingMs: Long): String {
+    val min = ((remainingMs + 59_999) / 60_000).coerceAtLeast(1)
+    return "Pick up to 2,000 photos in Google Photos, tap Done, then come back to Perch. $min min left."
+}
+
 /** Ids become file names: keep them filesystem-safe. */
 internal fun safeId(id: String): String = id.replace(Regex("[^A-Za-z0-9_-]"), "_")
 

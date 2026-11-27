@@ -136,7 +136,6 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
             val session = parseSession(call("POST", "$API/sessions", "{}".toRequestBody(JSON)))
             sessionId = session.id
             openPicker(session.pickerUri ?: throw ImportError("Google Photos didn't return a picker link."))
-            status("Pick up to 2,000 photos in Google Photos, tap Done, then come back to Perch.")
             waitForPick(session)
 
             status("Getting the list of picked photos…")
@@ -184,13 +183,28 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
     private suspend fun waitForPick(first: PickerSession) {
         var s = first
         var deadline = System.currentTimeMillis() + (s.timeoutInMs ?: DEFAULT_TIMEOUT_MS)
+        var failures = 0
         while (!s.mediaItemsSet) {
-            if (System.currentTimeMillis() >= deadline || s.timeoutInMs == 0L) {
+            val left = deadline - System.currentTimeMillis()
+            if (left <= 0 || s.timeoutInMs == 0L) {
                 throw ImportError("Timed out waiting for your pick. Tap Add photos to try again.")
             }
+            status(pickWaitMessage(left))
             // ponytail: polls while backgrounded too (the user is in the browser); a resume nudge polls at once.
-            withTimeoutOrNull(s.pollIntervalMs ?: DEFAULT_POLL_MS) { nudge.receive() }
-            s = parseSession(call("GET", "$API/sessions/${s.id}"))
+            withTimeoutOrNull(if (failures == 0) s.pollIntervalMs ?: DEFAULT_POLL_MS else pollBackoffMs(failures)) { nudge.receive() }
+            // A network blip or a 5xx/429 while the user is in the picker must not lose the pick: back off and poll again.
+            s = try {
+                parseSession(call("GET", "$API/sessions/${s.id}")).also { failures = 0 }
+            } catch (e: IOException) {
+                currentCoroutineContext().ensureActive()
+                failures++
+                continue
+            } catch (e: ImportError) {
+                if (isSessionGone(e.code)) throw ImportError(PICKER_CLOSED)
+                if (!isTransient(e.code)) throw e
+                failures++
+                continue
+            }
             s.timeoutInMs?.let { deadline = System.currentTimeMillis() + it }
         }
     }
@@ -335,6 +349,7 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
         private const val DEFAULT_POLL_MS = 5_000L
         private const val DEFAULT_TIMEOUT_MS = 30 * 60_000L
         private const val TOKEN_REUSE_MS = 10 * 60_000L
+        private const val PICKER_CLOSED = "The Google Photos picker was closed or expired. Tap Add photos to try again."
         private const val LINKS_REFUSED = "Google Photos stopped sharing the picked photos. Tap Add photos to pick them again."
         private const val STORAGE_FULL = "Phone storage is full. Free up space, then tap Add photos to continue."
         private val JSON = "application/json".toMediaType()
