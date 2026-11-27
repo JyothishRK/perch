@@ -35,7 +35,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.perch.claude.ClaudeUsagePage
@@ -94,14 +95,18 @@ fun PerchShell(
     val now = ticker.now.collectAsStateWithLifecycle()
 
     // Dots and gear fade out after a few idle seconds so no static pixels sit on the OLED; any touch or page change brings them back.
+    // PF-02: touches and the fade are read in a snapshotFlow and in graphicsLayer, so neither a touch nor a
+    // fade frame recomposes the shell; only the two chromeShown flips do.
     var touches by remember { mutableIntStateOf(0) }
     var chromeShown by remember { mutableStateOf(true) }
-    LaunchedEffect(touches, pagerState.currentPage, showSettings) {
-        chromeShown = true
-        delay(CHROME_IDLE_MS)
-        chromeShown = false
+    LaunchedEffect(pagerState) {
+        snapshotFlow { Triple(touches, pagerState.currentPage, showSettings) }.collectLatest {
+            chromeShown = true
+            delay(CHROME_IDLE_MS)
+            chromeShown = false
+        }
     }
-    val chromeAlpha by animateFloatAsState(if (chromeShown) 1f else 0f, tween(600), label = "chrome")
+    val chromeAlpha = animateFloatAsState(if (chromeShown) 1f else 0f, tween(600), label = "chrome")
 
     PerchTheme(night = night) {
         Box(
@@ -128,10 +133,15 @@ fun PerchShell(
                         onLongPress = { settingsAtReliability = false; showSettings = true },
                         onOpenReliability = { settingsAtReliability = true; showSettings = true },
                     )
-                    PageDots(pagerState, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp).alpha(chromeAlpha))
-                    if (pagerState.currentPage != Page.CLOCK.ordinal && chromeAlpha > 0f) IconButton(
+                    PageDots(
+                        pagerState,
+                        Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp).graphicsLayer { alpha = chromeAlpha.value },
+                    )
+                    // AX-05: stays composed while faded, so TalkBack (hover events, no touches) can always reach it.
+                    if (pagerState.currentPage != Page.CLOCK.ordinal) IconButton(
                         onClick = { settingsAtReliability = false; showSettings = true },
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp).size(48.dp).alpha(chromeAlpha),
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp).size(48.dp)
+                            .graphicsLayer { alpha = chromeAlpha.value },
                     ) {
                         Icon(
                             painterResource(com.perch.core.R.drawable.ic_settings),
