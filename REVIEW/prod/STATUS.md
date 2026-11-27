@@ -1,5 +1,17 @@
 # Perch production readiness: status
 
+## Decisions (owner, 2026-11-27)
+
+- **D1 channel: GitHub sideload only.** No Google Play release, so no `play` flavor. PL1–PL6 are N/A
+  (READ_MEDIA_IMAGES, the battery-exemption request and the Claude page stay).
+- D2–D5, D6 and the licence were delegated to the recommendations:
+  - D2 Claude page: kept (it only mattered for Play), plus a "Not affiliated with Anthropic" line.
+  - D3 Google Photos copies: keep, disclose, encrypt at rest.
+  - D4 exact alarms: USE_EXACT_ALARM (Play-only question; unchanged).
+  - D5 crash reporting: local `ApplicationExitInfo` exit log in PerchLog (no Play vitals on sideload).
+  - D6 privacy policy URL: blank for now. Still needed to publish the Google OAuth consent screen.
+  - Licence: MIT.
+
 ## Phase 0 baseline (2026-11-27)
 
 Branch `release/prod-readiness` from `main` @94f2f6f (PR #10 merged). Local only, not pushed.
@@ -49,3 +61,22 @@ Extra verified: `normalizeSessionKey` still accepts `xsessionKey=` (`ClaudeApi.k
 - Play Console: Data safety, content rating, target audience, FSI and exact-alarm declarations, FGS video, closed test with 12+ testers for 14 days.
 - Store listing: no StandBy, Apple, iPhone or Claude in title, icon or screenshots.
 - Reminder: the first release-signed install forces an uninstall (wipes alarms, Claude key, imported photos).
+
+## Phase 1: build and release infra (2026-11-28)
+
+Gate `./gradlew clean assembleRelease test lint`: **BUILD SUCCESSFUL**. Tests unchanged (92, all pass);
+lint clean against `app/lint-baseline.xml` (the 12 existing findings are frozen there).
+
+- M1 **Fixed.** Release signs with the upload key from `~/.android-keys/perch-upload.jks`; without one it
+  builds `app-release-unsigned.apk` (verified: `apksigner` reports no signature, so no debug cert).
+  `-Pperch.requireSigning=true` fails with "Release signing is missing: PERCH_STORE_PASSWORD, ...".
+- M6 **Fixed.** `aapt2 dump badging`: versionCode 30000, versionName 3.0.0-dev. Tags `vX.Y.Z` set both in CI.
+- M12 **Fixed.** `LICENSE` (MIT), `assets/licenses/OFL.txt` and `THIRD_PARTY_NOTICES.txt` (both inside the
+  APK; the About screen in Phase 2 D will show them). Alarm tone provenance: self-generated (531390c).
+- R8: `proguard-rules.pro` keeps SourceFile/LineNumberTable; `mapping.txt` is produced (46 MB).
+- Supply chain: wrapper `distributionSha256Sum`, `gradle.lockfile` per module, `gradle/verification-metadata.xml`
+  (sha256; sources/javadoc trusted for Android Studio). Removed unused `androidx-webkit` and
+  `hilt-android-testing`; kept `okhttp-mockwebserver` and `room-testing` for the M2 and T-20 tests.
+- CI: `.github/workflows/ci.yml` runs test, lint, unsigned assembleRelease, gitleaks and OSV; on `v*` tags a
+  `release` environment job builds the signed APK plus its SHA-256 as artifacts (no GitHub release is created).
+- Skipped for GitHub-only (D1): product flavors, bundleRelease/AAB, Play manifest removals.
