@@ -22,6 +22,9 @@ import javax.inject.Singleton
 
 enum class PhotoSource { LOCAL_FOLDER, AMBIENT }
 
+/** When the app keeps the screen awake while it is in front. */
+enum class KeepScreenOn { ALWAYS, WHEN_CHARGING }
+
 // A corrupt file would otherwise throw on every read and crash-loop the app: start from defaults instead.
 private val Context.settingsDataStore by preferencesDataStore(
     "settings",
@@ -46,6 +49,7 @@ class SettingsRepository internal constructor(private val store: DataStore<Prefe
         val nightDimEnabled = booleanPreferencesKey("night_dim_enabled")
         val claudeOrgUuid = stringPreferencesKey("claude_org_uuid")
         val claudePlanName = stringPreferencesKey("claude_plan_name")
+        val keepScreenOn = stringPreferencesKey("keep_screen_on")
     }
 
     private fun <T> read(f: (Preferences) -> T): Flow<T> =
@@ -95,6 +99,10 @@ class SettingsRepository internal constructor(private val store: DataStore<Prefe
 
     val claudePlanName: Flow<String?> = read { it[K.claudePlanName] }
     suspend fun setClaudePlanName(value: String?) = write(K.claudePlanName, value)
+
+    val keepScreenOn: Flow<KeepScreenOn> =
+        read { p -> KeepScreenOn.entries.firstOrNull { it.name == p[K.keepScreenOn] } ?: KeepScreenOn.WHEN_CHARGING }
+    suspend fun setKeepScreenOn(value: KeepScreenOn) = write(K.keepScreenOn, value.name)
 
     companion object {
         val PHOTO_INTERVAL_RANGE = 10..600

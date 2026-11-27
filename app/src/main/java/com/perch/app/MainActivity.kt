@@ -16,11 +16,14 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.runtime.collectAsState
 import com.perch.core.pages.PageVisibility
+import com.perch.core.settings.KeepScreenOn
 import com.perch.core.settings.SettingsRepository
 import com.perch.core.time.ClockTicker
 import com.perch.core.log.PerchLog
 import com.perch.timer.AlarmScheduler
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import dagger.hilt.android.AndroidEntryPoint
@@ -36,8 +39,14 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var ticker: ClockTicker
     @Inject lateinit var alarmScheduler: AlarmScheduler
 
+    private var charging = false
+    private var keepMode = KeepScreenOn.WHEN_CHARGING
+
     private val powerReceiver = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) = applyKeepOn(i.action == Intent.ACTION_POWER_CONNECTED)
+        override fun onReceive(c: Context, i: Intent) {
+            charging = i.action == Intent.ACTION_POWER_CONNECTED
+            applyKeepOn()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -53,6 +62,11 @@ class MainActivity : ComponentActivity() {
             it.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
         hideSystemBars()
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                settings.keepScreenOn.collect { keepMode = it; applyKeepOn() }
+            }
+        }
         // ponytail: one tiny DataStore read on the main thread so the saved page is there on frame 1.
         // Bounded and guarded: a slow or broken store opens on the Clock page instead of hanging or crashing.
         val initial = runCatching { runBlocking { withTimeoutOrNull(FIRST_READ_TIMEOUT_MS) { settings.lastPage.first() } } }
@@ -97,7 +111,8 @@ class MainActivity : ComponentActivity() {
         registerReceiver(powerReceiver, filter) // system broadcast; no export flag needed
         // isCharging is false when plugged at 100% / held at 80%; EXTRA_PLUGGED covers those.
         val sticky = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        applyKeepOn((sticky?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0)
+        charging = (sticky?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+        applyKeepOn()
     }
 
     override fun onStop() {
@@ -105,8 +120,9 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    private fun applyKeepOn(charging: Boolean) {
-        if (charging) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    /** Owner decision Q2: sleep when unplugged by default; "Always" keeps it on regardless. */
+    private fun applyKeepOn() {
+        if (keepMode == KeepScreenOn.ALWAYS || charging) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 

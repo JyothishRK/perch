@@ -55,6 +55,7 @@ import com.perch.app.settings.SettingsState
 import com.perch.app.settings.SettingsViewModel
 import com.perch.claude.ClaudeSettingsSection
 import com.perch.core.log.PerchLog
+import com.perch.core.settings.KeepScreenOn
 import com.perch.core.time.rememberIs24Hour
 import com.perch.core.time.rememberTimeFormatter
 import com.perch.core.ui.PageScaffold
@@ -89,6 +90,7 @@ fun SettingsScreen(onClose: () -> Unit) {
             SettingsSection("Claude") { ClaudeSettingsSection() }
             SettingsSection("Photos") { PhotoSettingsSection() }
             AlarmSoundSection(state.alarmSoundUri, onChange = vm::setAlarmSoundUri)
+            ScreenSection(state.keepScreenOn, vm::setKeepScreenOn)
             NightDimSection(state, vm)
             BatterySection()
             LogsSection()
@@ -132,6 +134,16 @@ private fun AlarmSoundSection(uri: String?, onChange: (String?) -> Unit) {
     val pick = rememberAlarmSoundPicker(uri, onChange)
 
     SettingRow("Alarm sound", title, onClick = pick)
+}
+
+@Composable
+private fun ScreenSection(mode: KeepScreenOn, onChange: (KeepScreenOn) -> Unit) {
+    SettingsSection("Screen") {
+        SettingRow(
+            "Keep screen on",
+            if (mode == KeepScreenOn.ALWAYS) "Always" else "Only while charging",
+        ) { onChange(if (mode == KeepScreenOn.ALWAYS) KeepScreenOn.WHEN_CHARGING else KeepScreenOn.ALWAYS) }
+    }
 }
 
 private enum class NightEdit { START, END }

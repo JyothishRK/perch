@@ -2,6 +2,7 @@ package com.perch.app.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.perch.core.settings.KeepScreenOn
 import com.perch.core.settings.SettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
@@ -17,6 +18,7 @@ data class SettingsState(
     val nightDimEnabled: Boolean,
     val nightStart: LocalTime,
     val nightEnd: LocalTime,
+    val keepScreenOn: KeepScreenOn = KeepScreenOn.WHEN_CHARGING,
 )
 
 @HiltViewModel
@@ -26,7 +28,8 @@ class SettingsViewModel @Inject constructor(private val repo: SettingsRepository
         repo.nightDimEnabled,
         repo.nightStart,
         repo.nightEnd,
-    ) { alarm, dim, start, end -> SettingsState(alarm, dim, start, end) }
+        repo.keepScreenOn,
+    ) { alarm, dim, start, end, keep -> SettingsState(alarm, dim, start, end, keep) }
         .stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(5_000),
@@ -47,5 +50,9 @@ class SettingsViewModel @Inject constructor(private val repo: SettingsRepository
 
     fun setNightEnd(time: LocalTime) {
         viewModelScope.launch { repo.setNightEnd(time) }
+    }
+
+    fun setKeepScreenOn(value: KeepScreenOn) {
+        viewModelScope.launch { repo.setKeepScreenOn(value) }
     }
 }
