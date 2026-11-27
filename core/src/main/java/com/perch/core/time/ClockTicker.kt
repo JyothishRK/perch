@@ -7,6 +7,8 @@ import android.content.IntentFilter
 import android.text.format.DateFormat
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
+import com.perch.core.log.PerchLog
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -55,7 +57,9 @@ class ClockTicker @Inject constructor(@ApplicationContext private val context: C
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
 
         // TIME_TICK can lag a few seconds; this loop lands on the boundary itself.
-        CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+        // TIME_TICK and refresh() keep the clock right even if this loop dies; log instead of crashing.
+        val onError = CoroutineExceptionHandler { _, t -> PerchLog.e("ClockTicker", "minute loop failed", t) }
+        CoroutineScope(SupervisorJob() + Dispatchers.Default + onError).launch {
             while (true) {
                 val now = ZonedDateTime.now()
                 val next = now.truncatedTo(ChronoUnit.MINUTES).plusMinutes(1)
