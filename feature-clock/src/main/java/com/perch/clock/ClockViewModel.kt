@@ -9,7 +9,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import java.time.Duration
 import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 
 @HiltViewModel
@@ -18,10 +17,10 @@ class ClockViewModel @Inject constructor(ticker: ClockTicker, alarms: AlarmsRead
     val nextAlarm = alarms.nextAlarm.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 }
 
-/** "in 8 h 12 min" until [alarm]. */
-fun timeLeftText(alarm: ZonedDateTime, now: ZonedDateTime): String {
+/** Time until an alarm, split for display. Days only appear from 24 h up. */
+data class TimeLeft(val days: Long, val hours: Long, val minutes: Long)
+
+fun timeLeft(alarm: ZonedDateTime, now: ZonedDateTime): TimeLeft {
     val mins = Duration.between(now, alarm).toMinutes().coerceAtLeast(0)
-    val h = mins / 60
-    val m = mins % 60
-    return if (h > 0) "in $h h $m min" else "in $m min"
+    return TimeLeft(mins / 1440, mins / 60 % 24, mins % 60)
 }
