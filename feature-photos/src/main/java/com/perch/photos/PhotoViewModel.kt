@@ -59,7 +59,9 @@ class PhotoViewModel @Inject constructor(
     visibility: PageVisibility,
     val clock: ClockTicker,
     val google: GooglePhotosRepository,
+    private val privacy: PhotoPrivacy,
 ) : ViewModel() {
+    val hidden: StateFlow<Boolean> = privacy.hidden
     private val _state = MutableStateFlow<PhotoUiState>(PhotoUiState.Loading)
     val state: StateFlow<PhotoUiState> = _state.asStateFlow()
 
@@ -70,7 +72,10 @@ class PhotoViewModel @Inject constructor(
     private var rotation: PhotoRotation? = null
     private var lastKey: Triple<Boolean, String?, Boolean>? = null
 
-    private val active = combine(visibility.isVisible(Page.PHOTOS), resumed) { a, b -> a && b }.distinctUntilChanged()
+    // Rotation runs only while this page is the one on screen (neighbours stay composed), the app is resumed,
+    // and photos aren't hidden.
+    private val active = combine(visibility.isVisible(Page.PHOTOS), resumed, privacy.hidden) { v, r, h -> v && r && !h }
+        .distinctUntilChanged()
 
     init {
         viewModelScope.launch {
@@ -131,6 +136,12 @@ class PhotoViewModel @Inject constructor(
         resumed.value = value
         // Returning from system Settings after granting access: re-check.
         if (value && (_state.value as? PhotoUiState.Empty)?.noPermission == true) reload.value++
+    }
+    fun setHidden(value: Boolean) = privacy.setHidden(value)
+    fun canRemove(photo: Photo): Boolean = google.owns(photo.uri)
+    fun remove(photo: Photo) {
+        val job = google.removePhoto(photo.uri) ?: return
+        viewModelScope.launch { job.join(); reload.value++ }
     }
     fun useGoogle() { viewModelScope.launch { settings.setPhotoSource(PhotoSource.AMBIENT) } }
     fun onFolderPicked(uri: Uri) { viewModelScope.launch { settings.saveFolder(app, uri) } }

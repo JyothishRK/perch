@@ -48,6 +48,7 @@ class PhotoSettingsViewModel @Inject constructor(
     @ApplicationContext private val app: Context,
     val settings: SettingsRepository,
     val google: GooglePhotosRepository,
+    val privacy: PhotoPrivacy,
 ) : ViewModel() {
     fun pick(uri: Uri) { viewModelScope.launch { settings.saveFolder(app, uri) } }
     fun useDefaultFolder() { viewModelScope.launch { settings.setPhotoFolderUri(null) } }
@@ -64,6 +65,7 @@ fun PhotoSettingsSection(vm: PhotoSettingsViewModel = hiltViewModel()) {
     val folder by s.photoFolderUri.collectAsStateWithLifecycle(null)
     val interval by s.photoIntervalSec.collectAsStateWithLifecycle(30)
     val shuffle by s.photoShuffle.collectAsStateWithLifecycle(true)
+    val hidden by vm.privacy.hidden.collectAsStateWithLifecycle()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let(vm::pick) }
     val addFromGoogle = rememberGooglePhotosImport(vm.google)
     var sliding by remember { mutableStateOf<Float?>(null) }
@@ -99,6 +101,10 @@ fun PhotoSettingsSection(vm: PhotoSettingsViewModel = hiltViewModel()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Shuffle")
             Switch(shuffle, vm::setShuffle)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Hide photos (shows a plain tile)")
+            Switch(hidden, vm.privacy::setHidden)
         }
     }
 }

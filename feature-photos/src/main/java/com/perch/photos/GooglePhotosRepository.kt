@@ -152,6 +152,22 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
     }
 
     /** A new import, or with [resumeId] the picker session a killed process left behind. */
+    /** True for a photo this repository downloaded, which [removePhoto] can delete. */
+    fun owns(uri: String): Boolean = uri.startsWith("file://${dir.absolutePath}/")
+
+    /** Deletes one downloaded photo and its index entry; null while an import runs, since it rewrites the index. */
+    fun removePhoto(uri: String): Job? {
+        if (_status.value.running || !owns(uri)) return null
+        val name = uri.substringAfterLast('/').removeSuffix(".jpg")
+        val previous = job
+        return scope.launch {
+            previous?.join()
+            writeIndex(dir, readIndex(dir).filterNot { safeId(it.id) == name })
+            File(dir, "$name.jpg").delete()
+            refreshLibrary()
+        }.also { job = it }
+    }
+
     private suspend fun runImport(resumeId: String? = null) {
         val have = readIndex(dir).toMutableList()
         var added = 0

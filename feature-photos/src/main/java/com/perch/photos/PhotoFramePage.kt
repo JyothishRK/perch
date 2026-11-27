@@ -8,6 +8,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
@@ -18,7 +22,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +42,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,14 +65,15 @@ fun PhotoFramePage(vm: PhotoViewModel = hiltViewModel(), onLongPress: (() -> Uni
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.setResumed(true) }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { vm.setResumed(false) }
     val state by vm.state.collectAsStateWithLifecycle()
+    val hidden by vm.hidden.collectAsStateWithLifecycle()
 
     PageScaffold(showCornerClock = false) {
-        when (val s = state) {
+        if (hidden) HiddenTile(vm) else when (val s = state) {
             PhotoUiState.Loading -> Loading()
             is PhotoUiState.Empty -> if (s.google) GoogleEmptyTile(vm.google) else EmptyTile(s.noPermission, vm)
             is PhotoUiState.Showing -> Frame(s.photo, vm, onLongPress)
         }
-        if (state !is PhotoUiState.Empty) ClockPill(vm, Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 24.dp))
+        if (hidden || state !is PhotoUiState.Empty) ClockPill(vm, Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 24.dp))
     }
 }
 
@@ -81,6 +89,8 @@ private fun Frame(photo: Photo, vm: PhotoViewModel, onLongPress: (() -> Unit)?) 
         else if (!vm.onBroken()) shown = photo
     }
     var overlay by remember { mutableStateOf(true) }
+    var confirmRemove by remember { mutableStateOf(false) }
+    val importing by vm.google.status.collectAsStateWithLifecycle()
     var drag by remember { mutableStateOf(0f) }
 
     Box(
@@ -101,15 +111,58 @@ private fun Frame(photo: Photo, vm: PhotoViewModel, onLongPress: (() -> Unit)?) 
             val caption = listOfNotNull(photo.album.ifEmpty { null }, photo.dateTaken?.let(::formatDate), photo.place).joinToString(" · ")
             Column(
                 Modifier.align(Alignment.BottomStart).fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xAA000000)), startY = 600f)),
-                verticalArrangement = androidx.compose.foundation.layout.Arrangement.Bottom,
+                verticalArrangement = Arrangement.Bottom,
             ) {
-                Text(
-                    caption,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(start = 28.dp, bottom = 20.dp),
-                )
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 28.dp, end = 24.dp, bottom = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        caption,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Pill("Hide photos") { vm.setHidden(true) }
+                    // Removing rewrites the index, which a running import also does: offer it once that's done.
+                    if (vm.canRemove(photo) && !importing.running) Pill("Remove") { confirmRemove = true }
+                }
             }
+        }
+    }
+    if (confirmRemove) AlertDialog(
+        onDismissRequest = { confirmRemove = false },
+        title = { Text("Remove this photo?") },
+        text = { Text("This deletes the copy on this phone. Your Google Photos library isn't touched.") },
+        confirmButton = { TextButton({ confirmRemove = false; vm.remove(photo) }) { Text("Remove") } },
+        dismissButton = { TextButton({ confirmRemove = false }) { Text("Cancel") } },
+    )
+}
+
+/** A small button on the photo, styled like the clock pill. */
+@Composable
+private fun Pill(label: String, onClick: () -> Unit) {
+    Text(
+        label,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onBackground,
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0x99000000))
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+    )
+}
+
+/** Neutral tile shown while "Hide photos" is on. */
+@Composable
+private fun HiddenTile(vm: PhotoViewModel) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surface).padding(horizontal = 40.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("Photos hidden", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onBackground)
+            Spacer(Modifier.height(20.dp))
+            Button({ vm.setHidden(false) }) { Text("Show photos") }
         }
     }
 }
