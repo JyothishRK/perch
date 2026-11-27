@@ -182,3 +182,27 @@ Each batch runs in its own clone (not a worktree), with one commit per issue as 
 14. **Music page:** add seeking, or keep it display-only? (D10)
 15. **Return to Clock:** go back to the Clock page after a few idle minutes, like StandBy, or stay on the last page?
 16. **Play Store:** will Perch ever be published there? That changes the severity of the exact-alarm, full-screen-intent and Photos policy items.
+
+## Status (Phase 4, review/e2e-fixes)
+
+Phase 4 checks so far: `./gradlew clean assembleRelease test lint` passes, with 89 unit tests (0 failures) and 0 lint errors. On the phone, only the upgrade install and the alarm re-arm have been verified. The phone was PIN-locked, so the screen walk is still to do.
+
+- **Fixed (from reading the code):**
+  - Shell: A1/B1, A2, A3, A4/E15, A5, A6, A7, A8, A10, A11, A12, A13 (via B2), A14/E3, A15, A16, A17, A19
+  - Clock: B2/B4, B3, B5, B6, B7, B8, B9, B10, B11
+  - Timer & alarms: C2 (warn + Turn up), C3–C13, C15–C20
+  - Now playing: D1–D9, D11–D16
+  - Claude: E4–E14
+  - Photos: F1–F13
+    - F2 has no foreground service.
+    - F6 "Remove this photo" covers Google imports only.
+- **Partial:**
+  - C1: realme deep link not tested on the device.
+  - C14: schema exported; migration test is an instrumented follow-up.
+  - D10: progress hidden, no seek, by design (Q14).
+  - B12: not checked on the three screen sizes.
+  - D14: no explicit PendingIntent result check; fallback kept.
+- **Not fixed:** E2. It needs a comparison against claude.ai > Usage on a real account.
+- **Won't fix:** E1 (owner decision, Q7).
+- **No action:** A9, A18.
+- **Verified on the device:** upgrade install over v2 (no crash; alarms re-armed on MY_PACKAGE_REPLACED).
