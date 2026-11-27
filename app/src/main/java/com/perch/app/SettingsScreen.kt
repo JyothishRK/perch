@@ -21,7 +21,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -82,7 +85,7 @@ import kotlin.math.roundToInt
 
 /** Opened by long-press, never a pager page. Landscape: one scrollable column, sections in order. */
 @Composable
-fun SettingsScreen(onClose: () -> Unit) {
+fun SettingsScreen(scrollToReliability: Boolean = false, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     val vm: SettingsViewModel = hiltViewModel()
     val state by vm.state.collectAsStateWithLifecycle()
@@ -108,7 +111,9 @@ fun SettingsScreen(onClose: () -> Unit) {
             AlarmSoundSection(state.alarmSoundUri, onChange = vm::setAlarmSoundUri)
             ScreenSection(state.keepScreenOn, vm::setKeepScreenOn)
             NightDimSection(state, vm)
-            ReliabilitySection()
+            val reliability = remember { BringIntoViewRequester() }
+            Box(Modifier.bringIntoViewRequester(reliability)) { ReliabilitySection() }
+            LaunchedEffect(scrollToReliability) { if (scrollToReliability) reliability.bringIntoView() }
             BatterySection()
             LogsSection()
             AboutSection()
@@ -311,7 +316,9 @@ private fun ReliabilitySection() {
         )
         if (isColorOs(maker)) {
             Text(
-                "Also lock Perch in Recent apps; swiping it away stops its alarms on this phone.",
+                // realme UI blocks other apps from its auto-launch screen, so these buttons often land on App info.
+                "If a button opens App info, tap Battery usage and turn on Allow auto launch and Allow background activity. " +
+                    "Also lock Perch in Recent apps; swiping it away stops its alarms on this phone.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

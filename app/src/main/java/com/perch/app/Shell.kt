@@ -71,6 +71,8 @@ fun PerchShell(
 ) {
     val pagerState = rememberPagerState(initialPage = initialPage.coerceIn(0, Page.entries.lastIndex)) { Page.entries.size }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    // The Timer page's reliability banner opens Settings scrolled to that card.
+    var settingsAtReliability by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     // Back on the pager returns to the Clock; on the Clock it is swallowed (a desk display never exits). Q3.
@@ -113,12 +115,16 @@ fun PerchShell(
         ) {
             Box(Modifier.fillMaxSize().offset(shift.first.dp, shift.second.dp)) {
                 if (showSettings) {
-                    SettingsScreen(onClose = { showSettings = false })
+                    SettingsScreen(scrollToReliability = settingsAtReliability, onClose = { showSettings = false })
                 } else {
-                    Pager(pagerState, onLongPress = { showSettings = true })
+                    Pager(
+                        pagerState,
+                        onLongPress = { settingsAtReliability = false; showSettings = true },
+                        onOpenReliability = { settingsAtReliability = true; showSettings = true },
+                    )
                     PageDots(pagerState, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp).alpha(chromeAlpha))
                     if (pagerState.currentPage != Page.CLOCK.ordinal && chromeAlpha > 0f) IconButton(
-                        onClick = { showSettings = true },
+                        onClick = { settingsAtReliability = false; showSettings = true },
                         modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp).size(48.dp).alpha(chromeAlpha),
                     ) {
                         Icon(
@@ -135,7 +141,7 @@ fun PerchShell(
 }
 
 @Composable
-private fun Pager(state: PagerState, onLongPress: () -> Unit) {
+private fun Pager(state: PagerState, onLongPress: () -> Unit, onOpenReliability: () -> Unit) {
     HorizontalPager(
         state = state,
         // Keep the neighbours composed so a swipe never starts on a blank page. Polling is gated on PageVisibility, not composition.
@@ -144,7 +150,7 @@ private fun Pager(state: PagerState, onLongPress: () -> Unit) {
     ) { index ->
         when (Page.entries[index]) {
             Page.CLOCK -> ClockPage(onOpenSettings = onLongPress)
-            Page.TIMER -> TimerPage(onOpenSettings = onLongPress)
+            Page.TIMER -> TimerPage(onOpenSettings = onOpenReliability)
             Page.MEDIA -> NowPlayingPage()
             Page.CLAUDE -> ClaudeUsagePage(onOpenSettings = onLongPress)
             Page.PHOTOS -> PhotoFramePage(onLongPress = onLongPress)

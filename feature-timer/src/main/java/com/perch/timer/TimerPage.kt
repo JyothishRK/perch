@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,6 +52,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -407,6 +409,14 @@ private fun AlarmsPane(
     onDelete: (AlarmEntity) -> Unit,
     modifier: Modifier,
 ) {
+    // Rows are keyed, so a new alarm sorted above the first visible row would land off-screen; scroll to it.
+    val listState = rememberLazyListState()
+    var knownIds by remember { mutableStateOf(alarms.map { it.id }.toSet()) }
+    LaunchedEffect(alarms) {
+        val added = alarms.indexOfFirst { it.id !in knownIds }
+        knownIds = alarms.map { it.id }.toSet()
+        if (added >= 0) listState.animateScrollToItem(added)
+    }
     Column(modifier) {
         Row(Modifier.padding(end = 110.dp).height(48.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Alarms", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
@@ -432,7 +442,7 @@ private fun AlarmsPane(
             }
             return@Column
         }
-        LazyColumn(Modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)) {
+        LazyColumn(state = listState, modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)) {
             itemsIndexed(alarms, key = { _, a -> a.id }) { i, a ->
                 if (i > 0) HorizontalDivider(Modifier.padding(start = 16.dp), thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
                 AlarmRow(a, onEdit = { onEdit(a) }, onToggle = { onToggle(a, it) }, onDelete = { onDelete(a) })
