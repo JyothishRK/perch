@@ -329,7 +329,8 @@ private fun TimerPane(
     val running = timer?.endAt != null
     val total = timer?.totalMs ?: DEFAULT_MINUTES * 60_000L
     // Always derived from the stored end time; the loop only refreshes the display, once per shown second (C19).
-    val remaining by produceState(timer?.remainingAt(System.currentTimeMillis()) ?: total, timer, ticking) {
+    // PF-03: read only in the ring's draw lambda and the Countdown leaf, so a tick doesn't recompose the pane.
+    val remaining = produceState(timer?.remainingAt(System.currentTimeMillis()) ?: total, timer, ticking) {
         while (ticking && timer?.endAt != null) {
             val r = timer.remainingAt(System.currentTimeMillis())
             value = r
@@ -338,7 +339,6 @@ private fun TimerPane(
         }
         value = timer?.remainingAt(System.currentTimeMillis()) ?: total
     }
-    val fraction = if (total > 0) remaining.toFloat() / total else 0f
     val colors = MaterialTheme.colorScheme
     val progress = colors.primary
     val track = colors.surface
@@ -361,6 +361,7 @@ private fun TimerPane(
                         val stroke = 6.dp.toPx()
                         inset(stroke / 2) {
                             drawArc(track, 0f, 360f, useCenter = false, style = Stroke(stroke))
+                            val fraction = if (total > 0) remaining.value.toFloat() / total else 0f
                             drawArc(progress, -90f, 360f * fraction, useCenter = false, style = Stroke(stroke, cap = StrokeCap.Round))
                         }
                     }
@@ -371,20 +372,14 @@ private fun TimerPane(
                             color = colors.onSurfaceVariant,
                             maxLines = 1,
                         )
-                        val big = remaining >= 3_600_000
-                        Text(
-                            formatDuration(remaining),
-                            style = NumeralStyle.copy(
-                                fontSize = (if (big) 56 else 72).sp * scale,
-                                lineHeight = (if (big) 64 else 80).sp * scale,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
+                        Countdown(
+                            remaining = { remaining.value },
+                            scale = scale,
                             color = when {
                                 running -> colors.primary
                                 timer != null -> colors.onSurfaceVariant
                                 else -> colors.onBackground
                             },
-                            maxLines = 1,
                         )
                         Text("of ${formatDuration(total)}", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
                     }
@@ -407,6 +402,23 @@ private fun TimerPane(
             }
         }
     }
+}
+
+/** The ticking time: the only part of the timer pane that recomposes each second (PF-03). */
+@Composable
+private fun Countdown(remaining: () -> Long, scale: Float, color: Color) {
+    val r = remaining()
+    val big = r >= 3_600_000
+    Text(
+        formatDuration(r),
+        style = NumeralStyle.copy(
+            fontSize = (if (big) 56 else 72).sp * scale,
+            lineHeight = (if (big) 64 else 80).sp * scale,
+            fontWeight = FontWeight.SemiBold,
+        ),
+        color = color,
+        maxLines = 1,
+    )
 }
 
 /** Ms until [remainingMs] crosses the next whole second, which is when [formatDuration] (rounding up) changes. */
