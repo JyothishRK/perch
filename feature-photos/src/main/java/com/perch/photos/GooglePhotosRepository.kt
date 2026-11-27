@@ -297,6 +297,7 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
         val target = File(dir, "${safeId(id)}.jpg")
         if (target.exists()) return true
         if (baseUrl.isNullOrEmpty()) return false
+        if (!isPhotosContentUrl(baseUrl)) { PerchLog.w(TAG, "skipped a download link on an unexpected host"); return false }
         if (StatFs(dir.path).availableBytes < MIN_FREE_BYTES) throw ImportError(LOW_SPACE)
         send { t -> Request.Builder().url("$baseUrl=w$MAX_PX-h$MAX_PX").header("Authorization", "Bearer $t").build() }.use { r ->
             if (r.code == 401) throw ImportError(httpMessage(r.code))
@@ -393,6 +394,7 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
     }
 
     private fun openPicker(uri: String) {
+        if (!isPickerUri(uri)) throw ImportError("Google Photos returned an unexpected picker link, so Perch didn't open it.")
         try {
             app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$uri/autoclose")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: ActivityNotFoundException) {

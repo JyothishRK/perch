@@ -9,6 +9,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
 import java.time.LocalDate
 import java.time.OffsetDateTime
@@ -96,6 +97,22 @@ internal fun pickWaitMessage(remainingMs: Long): String {
 /** True when [t] (or a cause) is the kernel's "No space left on device" (ENOSPC). */
 internal fun isDiskFull(t: Throwable): Boolean = generateSequence(t) { it.cause }.take(8).any { e ->
     e.message.orEmpty().let { "ENOSPC" in it || "No space left" in it }
+}
+
+/**
+ * The Bearer token may only go to a Google Photos content host. The Picker docs don't name the host; picked
+ * items' baseUrls are https://lh3.googleusercontent.com/..., so any https *.googleusercontent.com is accepted.
+ * Parsed with OkHttp's own parser, the one the request uses.
+ */
+internal fun isPhotosContentUrl(url: String?): Boolean {
+    val u = url?.toHttpUrlOrNull() ?: return false
+    return u.isHttps && u.host.endsWith(".googleusercontent.com") && u.username.isEmpty()
+}
+
+/** The picker link is opened in the browser: only https on photos.google.com, never another app's scheme. */
+internal fun isPickerUri(url: String?): Boolean {
+    val u = url?.toHttpUrlOrNull() ?: return false
+    return u.isHttps && u.host == "photos.google.com" && u.username.isEmpty()
 }
 
 /** Ids become file names: keep them filesystem-safe. */
