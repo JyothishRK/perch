@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.StatFs
 import androidx.core.content.edit
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
@@ -263,7 +264,8 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
         val target = File(dir, "${safeId(id)}.jpg")
         if (target.exists()) return true
         if (baseUrl.isNullOrEmpty()) return false
-        send { t -> Request.Builder().url("$baseUrl=w2048-h2048").header("Authorization", "Bearer $t").build() }.use { r ->
+        if (StatFs(dir.path).availableBytes < MIN_FREE_BYTES) throw ImportError(LOW_SPACE)
+        send { t -> Request.Builder().url("$baseUrl=w$MAX_PX-h$MAX_PX").header("Authorization", "Bearer $t").build() }.use { r ->
             if (r.code == 401) throw ImportError(httpMessage(r.code))
             if (r.code == 403) throw LinkExpired() // not the Cloud-setup 403: session calls already worked
             if (!r.isSuccessful) { PerchLog.w(TAG, "download HTTP ${r.code}"); return false }
@@ -389,6 +391,9 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
         private const val TOKEN_REUSE_MS = 10 * 60_000L
         private const val PICKER_CLOSED = "The Google Photos picker was closed or expired. Tap Add photos to try again."
         private const val LINKS_REFUSED = "Google Photos stopped sharing the picked photos. Tap Add photos to pick them again."
+        private const val MAX_PX = 1920 // a phone screen; owner decision Q10
+        private const val MIN_FREE_BYTES = 500L * 1024 * 1024
+        private const val LOW_SPACE = "Less than 500 MB is free on this phone, so Perch stopped downloading. Free up space, then tap Add photos."
         private const val STORAGE_FULL = "Phone storage is full. Free up space, then tap Add photos to continue."
         private val JSON = "application/json".toMediaType()
 
