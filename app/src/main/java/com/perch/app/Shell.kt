@@ -265,25 +265,32 @@ private fun ShellPager(
 }
 
 @Composable
-private fun Pager(state: PagerState, pages: List<Page>, onLongPress: () -> Unit, onOpenReliability: () -> Unit) {
-    HorizontalPager(
-        state = state,
-        // Keep the neighbours composed so a swipe never starts on a blank page. Polling is gated on PageVisibility, not composition.
-        beyondViewportPageCount = 1,
-        modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onLongPress = { onLongPress() }) },
-    ) { index ->
-        when (pages[index]) {
+internal fun Pager(
+    state: PagerState,
+    pages: List<Page>,
+    onLongPress: () -> Unit,
+    onOpenReliability: () -> Unit,
+    // T-23/T-24 seam: tests pass light fakes instead of the Hilt-backed pages.
+    content: @Composable (Page) -> Unit = { page ->
+        when (page) {
             Page.CLOCK -> ClockPage(onOpenSettings = onLongPress)
             Page.TIMER -> TimerPage(onOpenSettings = onOpenReliability)
             Page.MEDIA -> NowPlayingPage()
             Page.CLAUDE -> ClaudeUsagePage(onOpenSettings = onLongPress)
             Page.PHOTOS -> PhotoFramePage(onLongPress = onLongPress)
         }
-    }
+    },
+) {
+    HorizontalPager(
+        state = state,
+        // Keep the neighbours composed so a swipe never starts on a blank page. Polling is gated on PageVisibility, not composition.
+        beyondViewportPageCount = 1,
+        modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onLongPress = { onLongPress() }) },
+    ) { index -> content(pages[index]) }
 }
 
 @Composable
-private fun PageDots(state: PagerState, count: Int, modifier: Modifier) {
+internal fun PageDots(state: PagerState, count: Int, modifier: Modifier) {
     if (count < 2) return
     Row(
         modifier.clearAndSetSemantics { contentDescription = "Page ${state.currentPage + 1} of $count" },

@@ -125,7 +125,14 @@ internal fun EditorScaffold(
 
 /** New alarm when [initial] is null: 07:00, once, snooze on, default sound. */
 @Composable
-internal fun AlarmEditor(initial: AlarmEntity?, defaultSound: String?, onSave: (AlarmEntity) -> Unit, onDelete: () -> Unit, onCancel: () -> Unit) {
+internal fun AlarmEditor(
+    initial: AlarmEntity?,
+    defaultSound: String?,
+    onSave: (AlarmEntity) -> Unit,
+    onDelete: () -> Unit,
+    onCancel: () -> Unit,
+    is24h: Boolean = rememberIs24Hour(), // T-22 seam: tests pass it instead of standing up the Hilt ClockTicker
+) {
     var hour by remember { mutableIntStateOf(initial?.hour ?: 7) }
     var minute by remember { mutableIntStateOf(initial?.minute ?: 0) }
     var label by remember { mutableStateOf(initial?.label.orEmpty()) }
@@ -133,7 +140,6 @@ internal fun AlarmEditor(initial: AlarmEntity?, defaultSound: String?, onSave: (
     var sound by remember { mutableStateOf(initial?.soundUri) }
     var snooze by remember { mutableStateOf(initial?.snooze ?: true) }
     val context = LocalContext.current
-    val is24h = rememberIs24Hour()
     val locale = LocalConfiguration.current.locales[0]
 
     EditorScaffold(
