@@ -1,0 +1,44 @@
+name: Bug report
+description: Something in Perch doesn't work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the Timer page
+        2. Start a 5 min timer
+        3. ...
+  - type: input
+    id: version
+    attributes:
+      label: Perch version
+      description: Settings > About & privacy
+      placeholder: "3.0.0"
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone and Android version
+      placeholder: "realme RMX3381, Android 13"
+    validations:
+      required: true
+  - type: dropdown
+    id: page
+    attributes:
+      label: Which part of Perch?
+      options: [Clock, Timer and alarms, Now playing, Claude usage, Photo frame, Settings or setup, Other]
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log or screenshots
+      description: Settings > Logs > Share. The log holds no secrets, but check it before posting.

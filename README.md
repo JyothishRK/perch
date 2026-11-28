@@ -1,90 +1,85 @@
-# Perch
+<a href="https://github.com/JyothishRK/perch/releases/latest">
+  <img src="docs/media/banner.png" alt="Perch: a desk display for Android" width="100%">
+</a>
 
-Android desk-stand display for a phone: landscape, dark, readable from 1 m. Five full-screen
-pages in a horizontal pager (Clock, Timer & alarms, Now playing, Claude usage, Photo frame);
-settings open with a long-press.
+<h4 align="center">
+  <a href="https://github.com/JyothishRK/perch/releases/latest">Download</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#install">Install</a> ·
+  <a href="PRIVACY.md">Privacy</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</h4>
 
-## Modules
+<p align="center">
+  <a href="https://github.com/JyothishRK/perch/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/JyothishRK/perch?color=7FADF2&labelColor=1C1C1E"></a>
+  <a href="https://github.com/JyothishRK/perch/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/JyothishRK/perch/ci.yml?branch=main&labelColor=1C1C1E"></a>
+  <img alt="Android 10+" src="https://img.shields.io/badge/Android-10%2B-7FADF2?labelColor=1C1C1E&logo=android&logoColor=white">
+  <img alt="Kotlin and Jetpack Compose" src="https://img.shields.io/badge/Kotlin-Compose-7FADF2?labelColor=1C1C1E&logo=kotlin&logoColor=white">
+  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/github/license/JyothishRK/perch?color=FF9F0A&labelColor=1C1C1E"></a>
+</p>
 
-| Module | Contents |
-|---|---|
-| `:app` | `MainActivity`, `PerchApp`, pager, settings route, manifest permissions |
-| `:core` | Theme, `PageScaffold`, `ClockTicker`, `SettingsRepository`, `SecretStore`, `AlarmsReader`, `PageVisibility`, `PerchLog` |
-| `:feature-clock` | `ClockPage()` |
-| `:feature-timer` | `TimerPage()` |
-| `:feature-media` | `NowPlayingPage()` |
-| `:feature-claude` | `ClaudeUsagePage()` |
-| `:feature-photos` | `PhotoFramePage()` |
-| `:baselineprofile` | Baseline-profile generator and Macrobenchmarks (need a device) |
+Perch turns a spare phone on a stand into a desk display: a big clock, focus timers and alarms, what's playing,
+a photo frame and your Claude usage, all readable from across the room. It's dark, landscape and quiet, with no
+accounts, no ads and no tracking.
 
-Feature modules depend only on `:core`. Dependency versions live in `gradle/libs.versions.toml`.
+<p align="center">
+  <a href="docs/media/perch-launch.mp4"><img src="docs/media/demo.gif" alt="Perch in 20 seconds" width="800"></a>
+  <br><sub><a href="docs/media/perch-launch.mp4">Watch with sound (MP4, 20 s)</a></sub>
+</p>
 
-## Build
+## Features
 
-Requires JDK 21 and the Android SDK (platform `android-37.2`, build-tools 37.0.0). Point Gradle at the SDK
-in `local.properties` (gitignored):
+- **Clock.** Huge numerals you can read from a metre away, with the date, 12 or 24 hour time, and a red night mode.
+- **Timers and alarms.** One-tap focus presets (5, 25, 50 minutes) or a custom timer. Alarms ring on time, survive
+  restarts, and warn you when a phone setting would silence them.
+- **Now playing.** See and control what's playing on the phone, from any music app.
+- **Claude usage.** Keep an eye on your Claude plan limits without opening a browser.
+- **Photo frame.** Show photos from Google Photos or a folder on the phone, kept encrypted on the device.
+- **Built for a stand.** Five full-screen pages in a horizontal pager. Swipe between them, hide the ones you don't
+  use, and long-press for settings.
 
-```
-sdk.dir=/Users/<you>/Library/Android/sdk
-```
+## Screenshots
 
-Then:
+<table>
+  <tr>
+    <td><img src="docs/media/screenshots/clock.png" alt="Clock page"></td>
+    <td><img src="docs/media/screenshots/timer-and-alarms.png" alt="Focus timer and alarms"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/media/screenshots/timer-running.png" alt="A running timer"></td>
+    <td><img src="docs/media/screenshots/alarm-editor.png" alt="Alarm editor"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/media/screenshots/custom-timer.png" alt="Custom timer"></td>
+    <td><img src="docs/media/screenshots/welcome.png" alt="First-run setup"></td>
+  </tr>
+</table>
 
-```
-./gradlew assembleDebug
-./gradlew test
-```
+## Install
 
-Fonts: Oswald and Inter (SIL Open Font License), bundled in `core/src/main/res/font`. Licence texts and
-third-party notices ship in `app/src/main/assets/licenses/`. Perch itself is MIT (see `LICENSE`).
+Perch is distributed as an APK on GitHub Releases. It needs Android 10 or newer.
 
-### Performance: baseline profile and benchmarks
+1. Download `perch-<version>.apk` from the [latest release](https://github.com/JyothishRK/perch/releases/latest)
+   and open it on your phone. Allow installs from your browser or file manager when Android asks.
+2. Open Perch and follow the short setup. For alarms you can rely on, allow notifications and, on Xiaomi, Oppo,
+   realme or Vivo phones, auto-launch and unrestricted battery. **Settings > Setup checklist** shows what's missing.
+3. For music controls on Android 13 and newer, a sideloaded app first needs **App info > ⋮ > Allow restricted
+   settings** before you can grant notification access.
 
-The UI tests (`RingingScreenTest`, `AlarmEditorSaveTest`, `PagerTest`) run on the JVM under Robolectric as part
-of `./gradlew test`. The profile and the benchmarks need a phone (USB debugging or wireless adb) and are not
-part of `test`. `./gradlew :baselineprofile:assemble` only checks that they compile.
+Each release lists the APK's SHA-256 and the signing certificate fingerprint so you can check the download.
 
-```
-./gradlew :app:generateBaselineProfile                          # writes app/src/release/generated/baselineProfiles
-./gradlew :baselineprofile:connectedBenchmarkReleaseAndroidTest # cold start + pager swipe (StartupTimingMetric, FrameTimingMetric)
-```
+## Privacy
 
-The profile is generated on the `nonMinifiedRelease` variant and the benchmarks run on `benchmarkRelease`: both are
-created by the baselineprofile plugin, both are signed with the debug key and never with the release key, and
-neither touches `assembleRelease` (which still builds unsigned when no keystore exists). Commit the generated
-profile; `androidx.profileinstaller` in `:app` installs it on first run. Compare the benchmark output with the
-targets in `REVIEW/prod/audit/qa.md`.
+Perch has no accounts, no servers, no analytics, no ads and no crash reporting. Everything it keeps stays on your
+phone, and uninstalling deletes all of it. The optional Claude and Google Photos connections talk only to those
+services. The full policy is in [PRIVACY.md](PRIVACY.md).
 
-### Release signing
+## Contributing
 
-Release builds are never signed with the debug key. Put the upload keystore at
-`~/.android-keys/perch-upload.jks` (or set `PERCH_STORE_FILE`) and add to `~/.gradle/gradle.properties`:
+Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build Perch,
+run the tests and send a change.
 
-```
-PERCH_STORE_PASSWORD=...
-PERCH_KEY_ALIAS=...
-PERCH_KEY_PASSWORD=...
-```
+## Licence
 
-Without a keystore, `assembleRelease` builds `app-release-unsigned.apk`. With a keystore but a missing
-password, or with `-Pperch.requireSigning=true` (tag builds in CI), a release build fails and names
-what is missing. Switching an installed phone from the debug key to the upload key needs an uninstall,
-which wipes alarms, the Claude key and imported photos.
-
-### Version
-
-`PERCH_VERSION_NAME` (env or Gradle property) sets the version, default `3.0.0-dev`. versionCode is
-`MAJOR*10000 + MINOR*100 + PATCH` unless `PERCH_VERSION_CODE` is set. CI takes it from the `vX.Y.Z` tag.
-
-### Dependencies
-
-Versions are pinned by `gradle.lockfile` in each module and checked against
-`gradle/verification-metadata.xml`. After changing a dependency, run:
-
-```
-./gradlew assembleDebug assembleRelease test lint --write-locks --write-verification-metadata sha256
-```
-
-Lint warnings are errors; the existing ones are frozen in `app/lint-baseline.xml`.
-
-Google Photos: Perch keeps downloaded copies of picked photos on the phone. This is meant for personal use: a published app would need to check it against the Google Photos API caching rules.
+Perch is [MIT licensed](LICENSE). The Oswald and Inter fonts are bundled under the SIL Open Font License.
+Perch is not affiliated with Apple, Google or Anthropic.
