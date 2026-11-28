@@ -269,3 +269,29 @@ distribution of the Photos feature only.
 Remaining before GO (GitHub sideload): the owner's upload keystore, the first release-signed install
 (forces an uninstall), and the device pass on it (fresh-install walk, reliability matrix, 40-step script,
 benchmarks). Privacy policy + Production consent screen are needed only for other people's Google Photos.
+
+## Phase 4: device pass on the realme RMX3381 (2026-11-28, debug key)
+
+Owner approved wiping Perch data for a fresh install. Alarm volume was set to 1 during ring tests and
+restored to 12; every test ring was stopped within about 15 s (the first) or 1 s (the rest); every test
+alarm was deleted afterwards (`dumpsys alarm` shows none for Perch).
+
+| # | Scenario | Result |
+|---|---|---|
+| UX | Fresh install: Welcome → gestures → permissions checklist → gesture hint | Pass. Notifications Grant opens the system prompt; Music Grant shows the disclosure with Not now / Continue |
+| 12 | Timer rings while Perch is in the background | Pass: heads-up with +1 min / Stop, no FGS errors in logcat, Stop works |
+| 14 | Process killed mid-ring (force-stop) | Pass: on reopen, "Missed alarm: Timer at 1:15 PM · It stopped ringing because Perch was stopped" |
+| 16 | App update (`install -r`) | Pass: MY_PACKAGE_REPLACED re-armed the 7:00 AM alarm |
+| 22 | Corrupt settings DataStore | Pass: opens, settings reset to defaults, alarms intact, no crash loop |
+| 8 | Alarm volume 0 | N/A on this phone: the alarm stream's minimum is 1 |
+| — | Battery / auto-launch after reinstall | Banner + dialog flag them correctly. Battery exemption restored over adb; **auto-launch must be re-enabled by the owner** (Settings > Apps > Perch > Battery usage) |
+
+Not run, need the owner or more disk: reboot scenarios (#2–4, #18: the phone needs a PIN unlock), Doze with the
+screen off (#1: locks the phone), two colliding rings (#20), the 40-step script, 1.3x font, and the
+Macrobenchmark numbers (only 860 MB free; needs ~1 GB more).
+
+Findings (Nice): the setup checklist doesn't list battery / auto-launch (the Timer banner does); the
+checklist ticks don't refresh until you leave and come back; the gesture hint repeats the demo from step 2.
+
+**Verdict (GitHub sideload): code GO.** Release GO once the owner creates the upload keystore and the
+release-signed build passes one install + ring check (and, ideally, the reboot scenarios).
