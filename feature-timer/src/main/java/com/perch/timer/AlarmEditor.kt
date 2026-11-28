@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -97,7 +100,8 @@ internal fun EditorScaffold(
             }
         }
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column {
+            // UX3: OEMs can leave the bars up (or bring them back on focus); never draw Cancel / Save under them.
+            Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp)) {
                     TextButton(onClick = onCancel, Modifier.align(Alignment.CenterStart).height(48.dp)) {
                         Text("Cancel", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal))
