@@ -9,6 +9,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.perch.core.pages.Page
@@ -65,6 +67,9 @@ class SettingsRepository internal constructor(private val store: DataStore<Prefe
         val keepScreenOn = stringPreferencesKey("keep_screen_on")
         val nightBrightness = floatPreferencesKey("night_brightness")
         val timeFormat = stringPreferencesKey("time_format")
+        val onboardingDone = booleanPreferencesKey("onboarding_done")
+        val gestureHintShown = booleanPreferencesKey("gesture_hint_shown")
+        val lastSeenVersion = longPreferencesKey("last_seen_version_code")
     }
 
     private fun <T> read(f: (Preferences) -> T): Flow<T> =
@@ -144,6 +149,18 @@ class SettingsRepository internal constructor(private val store: DataStore<Prefe
     val keepScreenOn: Flow<KeepScreenOn> =
         read { p -> KeepScreenOn.entries.firstOrNull { it.name == p[K.keepScreenOn] } ?: KeepScreenOn.WHEN_CHARGING }
     suspend fun setKeepScreenOn(value: KeepScreenOn) = write(K.keepScreenOn, value.name)
+
+    /** UX1: the first-run setup was finished or skipped. */
+    val onboardingDone: Flow<Boolean> = read { it[K.onboardingDone] ?: false }
+    suspend fun setOnboardingDone() = write(K.onboardingDone, true)
+
+    /** UX2: the one-time swipe / long-press hint was dismissed. */
+    val gestureHintShown: Flow<Boolean> = read { it[K.gestureHintShown] ?: false }
+    suspend fun setGestureHintShown() = write(K.gestureHintShown, true)
+
+    /** UX17: the versionCode whose "What's new" the user has seen (0 = none yet). */
+    val lastSeenVersion: Flow<Long> = read { it[K.lastSeenVersion] ?: 0L }
+    suspend fun setLastSeenVersion(value: Long) = write(K.lastSeenVersion, value)
 
     val timeFormat: Flow<TimeFormatPref> =
         read { p -> TimeFormatPref.entries.firstOrNull { it.name == p[K.timeFormat] } ?: TimeFormatPref.SYSTEM }

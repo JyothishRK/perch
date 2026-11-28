@@ -95,7 +95,7 @@ import kotlin.math.roundToInt
 
 /** Opened by long-press, never a pager page. Landscape: one scrollable column, sections in order. */
 @Composable
-fun SettingsScreen(scrollToReliability: Boolean = false, onClose: () -> Unit) {
+fun SettingsScreen(scrollToReliability: Boolean = false, onOpenSetup: () -> Unit = {}, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     val vm: SettingsViewModel = hiltViewModel()
     val state by vm.state.collectAsStateWithLifecycle()
@@ -125,7 +125,9 @@ fun SettingsScreen(scrollToReliability: Boolean = false, onClose: () -> Unit) {
             SettingsSection("Pages") { PagesRows(state, vm) }
             val reliability = remember { BringIntoViewRequester() }
             SettingsSection("Alarms & reliability", Modifier.bringIntoViewRequester(reliability)) {
+                SettingRow("Setup checklist", "Open", onClick = onOpenSetup)
                 AlarmSoundRow(state.alarmSoundUri, onChange = vm::setAlarmSoundUri)
+
                 ReliabilityRows()
             }
             LaunchedEffect(scrollToReliability) { if (scrollToReliability) reliability.bringIntoView() }

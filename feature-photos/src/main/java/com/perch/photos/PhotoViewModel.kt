@@ -43,7 +43,8 @@ sealed interface PhotoUiState {
     data class Showing(val photo: Photo) : PhotoUiState
 }
 
-internal val readImagesPermission =
+/** The runtime permission for reading photos on this SDK; also used by onboarding. */
+val readImagesPermission =
     if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
 
 /** Persists read access to a picked folder (null: back to Pictures/Perch), stores it, and lets go of older folders. */

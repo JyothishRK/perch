@@ -48,6 +48,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberUpdatedState
 import com.perch.core.pages.idleReturnDelayMs
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+
 import com.perch.core.pages.initialPageIndex
 
 import kotlinx.coroutines.delay
@@ -86,8 +91,57 @@ fun PerchShell(
     var showSettings by rememberSaveable { mutableStateOf(false) }
     // The Timer page's reliability banner opens Settings scrolled to that card.
     var settingsAtReliability by rememberSaveable { mutableStateOf(false) }
+    // UX1 / UX2 / UX17: at most one of setup, What's new or the gesture hint, over the pager.
+    var setupStep by rememberSaveable { mutableStateOf<Int?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var startup by remember { mutableStateOf<Pair<StartupSheet, Long>?>(null) } // null until read
+    LaunchedEffect(Unit) {
+        startup = withContext(Dispatchers.IO) {
+            val info = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
+            val version = info?.longVersionCode ?: 0L
+            val fresh = info == null || info.firstInstallTime == info.lastUpdateTime
+            startupSheet(settings.onboardingDone.first(), settings.lastSeenVersion.first(), version, fresh) to version
+        }
+        if (startup?.first == StartupSheet.ONBOARDING) setupStep = 0
+    }
+    val onboardingDone by settings.onboardingDone.collectAsStateWithLifecycle(false)
+    val hintShown by settings.gestureHintShown.collectAsStateWithLifecycle(true)
+    /** Setup finished or skipped, or What's new read: record it so neither opens again. */
+    fun finishStartup() {
+        val version = startup?.second ?: 0L
+        startup = StartupSheet.NONE to version
+        scope.launch {
+            settings.setOnboardingDone()
+            settings.setLastSeenVersion(version)
+        }
+    }
+
     // A new page list gets a fresh pager that opens on the same page (or the Clock if it was just hidden).
-    key(pages) { ShellPager(pages, shown, { shown = it }, showSettings, { showSettings = it }, settingsAtReliability, { settingsAtReliability = it }, settings, ticker, pageVisibility, night) }
+    key(pages) {
+        ShellPager(
+            pages, shown, { shown = it }, showSettings, { showSettings = it }, settingsAtReliability, { settingsAtReliability = it },
+            onOpenSetup = { showSettings = false; setupStep = CHECKLIST_STEP },
+            settings, ticker, pageVisibility, night,
+        )
+    }
+
+    PerchTheme(night = night) {
+        val sheet = startup?.first
+        when {
+            setupStep != null -> Onboarding(startStep = setupStep!!, onDone = {
+                val wasFirstRun = sheet == StartupSheet.ONBOARDING
+                setupStep = null
+                if (wasFirstRun) finishStartup()
+            })
+            sheet == StartupSheet.WHATS_NEW -> WhatsNewDialog(
+                onOpenSetup = { finishStartup(); setupStep = CHECKLIST_STEP },
+                onDismiss = ::finishStartup,
+            )
+            sheet != null && showGestureHint(sheet, onboardingDone, hintShown) && !showSettings ->
+                GestureHint(onDismiss = { scope.launch { settings.setGestureHintShown() } })
+        }
+    }
 }
 
 @Composable
@@ -99,6 +153,7 @@ private fun ShellPager(
     setShowSettings: (Boolean) -> Unit,
     settingsAtReliability: Boolean,
     setSettingsAtReliability: (Boolean) -> Unit,
+    onOpenSetup: () -> Unit,
     settings: SettingsRepository,
     ticker: ClockTicker,
     pageVisibility: PageVisibility,
@@ -174,7 +229,7 @@ private fun ShellPager(
                 },
             ) {
                 if (showSettings) {
-                    SettingsScreen(scrollToReliability = settingsAtReliability, onClose = { setShowSettings(false) })
+                    SettingsScreen(scrollToReliability = settingsAtReliability, onOpenSetup = onOpenSetup, onClose = { setShowSettings(false) })
                 } else {
                     Pager(
                         pagerState,

@@ -78,3 +78,20 @@ fun reliabilityScreens(manufacturer: String): List<OemScreen> = when (vendor(man
 /** dontkillmyapp.com page for this vendor, or the site's index. */
 fun dontKillMyAppUrl(manufacturer: String): String =
     "https://dontkillmyapp.com/" + vendor(manufacturer)
+
+/** What opens over the clock at launch: the first-run setup, the one-time "What's new", or nothing. */
+enum class StartupSheet { ONBOARDING, WHATS_NEW, NONE }
+
+/**
+ * UX1 / UX17. [freshInstall]: installed and never updated. A first install gets the setup (until it is
+ * finished or skipped) and never "What's new"; an update newer than [lastSeenVersion] gets "What's new" once.
+ */
+fun startupSheet(onboardingDone: Boolean, lastSeenVersion: Long, currentVersion: Long, freshInstall: Boolean): StartupSheet = when {
+    freshInstall && !onboardingDone -> StartupSheet.ONBOARDING
+    !freshInstall && lastSeenVersion < currentVersion -> StartupSheet.WHATS_NEW
+    else -> StartupSheet.NONE
+}
+
+/** UX2: the swipe / long-press hint shows once, after setup, when nothing else is open. */
+fun showGestureHint(sheet: StartupSheet, onboardingDone: Boolean, hintShown: Boolean): Boolean =
+    sheet == StartupSheet.NONE && onboardingDone && !hintShown
