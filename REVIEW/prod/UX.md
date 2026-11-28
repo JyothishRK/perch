@@ -95,3 +95,19 @@ Then ask:
 
 Record time on task, errors (wrong page, wrong menu, backtracking), and quotes in the table, one copy per
 person. Fix anything two or more people stumbled on.
+
+## After (2026-11-28, on the phone, update install)
+
+Screenshots in `REVIEW/prod/ux/after/` (gitignored). Checked: What's new after the update, the gesture hint,
+Settings in the new order (Display with Clock format, Pages, Alarms & reliability with Setup checklist and
+"Phone default (Ringtone 8)", Music, Photos, Claude with "Claude sign-in code" and the folded how-to, About &
+privacy), the Edit alarm and Custom timer screens clear of the status bar, Test sound and "Delete alarm",
+the empty alarms state ("No alarms" + Add alarm), the delete Undo banner, Photos pills clear of the gear,
+and encrypted photos displaying after the in-place migration.
+
+- Bug found and fixed (febb328): the setup checklist and gesture hint drew their titles black on black.
+- Small leftovers (Nice): the What's new dialog is narrow in landscape; the checklist's Done button
+  overlaps the last row's "On" until you scroll.
+- Not yet seen: the first-run welcome and gesture screens (need a fresh install, Phase 4), 1.3x font,
+  night dimming, the silent-alarm warning (needs alarm volume 0), photo Remove + Undo (skipped so none of
+  your photos got removed).
