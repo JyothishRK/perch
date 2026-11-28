@@ -27,6 +27,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -61,52 +62,63 @@ class RingingActivity : ComponentActivity() {
                         delay(msToNextMinute(System.currentTimeMillis())) // PF-12: it shows minutes only
                     }
                 }
-                // M13 / AX-01: label and time scroll if they don't fit (largest font plus display size);
-                // the buttons stay pinned at the bottom, clear of the system bars, so Stop is always reachable.
-                Column(
-                    Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
-                        .windowInsetsPadding(WindowInsets.safeDrawing).padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                        Column(
-                            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.SpaceEvenly,
-                        ) {
-                            Text(
-                                ring?.displayLabel.orEmpty(),
-                                style = MaterialTheme.typography.headlineLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(time, style = MaterialTheme.typography.displayLarge, color = MaterialTheme.colorScheme.onBackground)
-                        }
-                    }
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(32.dp, Alignment.CenterHorizontally),
-                    ) {
-                        // Share the width instead of a fixed minimum, so a third button can't push Stop off screen.
-                        val big = Modifier.weight(1f).widthIn(max = 260.dp).heightIn(min = 88.dp)
-                        val haptics = LocalHapticFeedback.current // UX16
-                        if (ring?.canSnooze == true) {
-                            OutlinedButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); RingService.snooze(this@RingingActivity); finish() }, modifier = big) {
-                                Text("Snooze 5", fontSize = 30.sp, textAlign = TextAlign.Center)
-                            }
-                        }
-                        if (ring?.hasTimer == true) {
-                            OutlinedButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); RingService.plusMinute(this@RingingActivity); finish() }, modifier = big) {
-                                Text("+1 min", fontSize = 30.sp, textAlign = TextAlign.Center)
-                            }
-                        }
-                        Button(onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); RingService.stop(this@RingingActivity); finish() }, modifier = big) {
-                            Text("Stop", fontSize = 30.sp, textAlign = TextAlign.Center)
-                        }
-                    }
+                RingingScreen(
+                    ring, time,
+                    onSnooze = { RingService.snooze(this@RingingActivity); finish() },
+                    onPlusMinute = { RingService.plusMinute(this@RingingActivity); finish() },
+                    onStop = { RingService.stop(this@RingingActivity); finish() },
+                )
+            }
+        }
+    }
+}
+
+/** T-21 seam: the ringing UI without the service, so tests drive it with fake callbacks. Each button also finishes via its callback. */
+@Composable
+internal fun RingingScreen(ring: Ring?, time: String, onSnooze: () -> Unit, onPlusMinute: () -> Unit, onStop: () -> Unit) {
+    // M13 / AX-01: label and time scroll if they don't fit (largest font plus display size);
+    // the buttons stay pinned at the bottom, clear of the system bars, so Stop is always reachable.
+    Column(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                Text(
+                    ring?.displayLabel.orEmpty(),
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(time, style = MaterialTheme.typography.displayLarge, color = MaterialTheme.colorScheme.onBackground)
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(top = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(32.dp, Alignment.CenterHorizontally),
+        ) {
+            // Share the width instead of a fixed minimum, so a third button can't push Stop off screen.
+            val big = Modifier.weight(1f).widthIn(max = 260.dp).heightIn(min = 88.dp)
+            val haptics = LocalHapticFeedback.current // UX16
+            if (ring?.canSnooze == true) {
+                OutlinedButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); onSnooze() }, modifier = big) {
+                    Text("Snooze 5", fontSize = 30.sp, textAlign = TextAlign.Center)
                 }
+            }
+            if (ring?.hasTimer == true) {
+                OutlinedButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); onPlusMinute() }, modifier = big) {
+                    Text("+1 min", fontSize = 30.sp, textAlign = TextAlign.Center)
+                }
+            }
+            Button(onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); onStop() }, modifier = big) {
+                Text("Stop", fontSize = 30.sp, textAlign = TextAlign.Center)
             }
         }
     }

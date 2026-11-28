@@ -34,4 +34,7 @@ dependencies {
     testImplementation(libs.androidx.test.ext.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4) // T-21, T-22: Compose UI tests on the JVM
+    debugImplementation(libs.compose.ui.test.manifest)
 }
