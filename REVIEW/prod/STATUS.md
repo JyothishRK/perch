@@ -295,3 +295,22 @@ checklist ticks don't refresh until you leave and come back; the gesture hint re
 
 **Verdict (GitHub sideload): code GO.** Release GO once the owner creates the upload keystore and the
 release-signed build passes one install + ring check (and, ideally, the reboot scenarios).
+
+## Release-signed build (2026-11-28)
+
+The owner created the upload key at `~/.android-keys/perch-upload.jks` (passwords in `~/.gradle/gradle.properties`,
+never read by Claude). `./gradlew -Pperch.requireSigning=true :app:assembleRelease`: BUILD SUCCESSFUL.
+
+- `apksigner`: V2 signer `CN=Perch`, certificate SHA-256 `4e0e9ae318b93f2aea15d523d395a97bb44982c87853ed51cbfea46094fc6ae9`,
+  SHA-1 `29:5F:2A:E9:39:BE:BC:33:D4:61:54:3D:81:07:EB:93:03:A2:83:96`. Not the debug cert. Not debuggable.
+- APK 4.68 MB, versionCode 30000 / 3.0.0-dev, SHA-256 `a7132b813bf7f37fef71c3a123ade85754b21137b730b760226b54ffebbe121b`
+  (a tagged CI build will have a different version and hash).
+- On the phone (debug install uninstalled first): installs, onboarding shows, no crash; cold start `am start -S -W`
+  1502 / 700 / 535 ms (first run includes dex verification; target p50 < 600 ms); a timer arms in AlarmManager and
+  cancels cleanly; notifications re-allowed, music listener and battery exemption restored over adb.
+
+TODO for the owner:
+- Re-enable auto-launch for Perch on the realme (the reinstall reset it again).
+- Add the SHA-1 above to the Android OAuth client for `com.perch.app` in GCP project perch-515917, or Google Photos
+  sign-in fails on the release build.
+- Keep a backup of the keystore and its password together (e.g. ~/Documents/perch plus a password manager).
