@@ -18,10 +18,15 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+    <!--
+      The application icon is PNG only: installers, Play Protect and tools that read the APK's badging
+      can't draw an adaptive icon and fall back to the generic robot. The launcher uses the activity's
+      icon, which stays adaptive (shape masking, themed icons).
+    -->
     <application
         android:name=".PerchApp"
-        android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher_round"
+        android:icon="@mipmap/ic_launcher_static"
+        android:roundIcon="@mipmap/ic_launcher_static_round"
         android:label="Perch"
         android:theme="@style/Theme.Perch"
         android:allowBackup="false"
@@ -30,6 +35,8 @@
         android:supportsRtl="true">
         <activity
             android:name=".MainActivity"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher"
             android:exported="true"
             android:theme="@style/Theme.Perch.Starting"
 

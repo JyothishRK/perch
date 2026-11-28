@@ -12,7 +12,7 @@ fun secret(name: String): String? =
 
 // M6: the version comes from the tag. CI sets PERCH_VERSION_NAME from vMAJOR.MINOR.PATCH;
 // versionCode = MAJOR*10000 + MINOR*100 + PATCH unless PERCH_VERSION_CODE overrides it.
-val perchVersionName = secret("PERCH_VERSION_NAME") ?: "3.0.1-dev"
+val perchVersionName = secret("PERCH_VERSION_NAME") ?: "3.0.2-dev"
 val perchVersionCode = secret("PERCH_VERSION_CODE")?.toInt() ?: run {
     val (major, minor, patch) = Regex("""^(\d+)\.(\d+)\.(\d+)""").find(perchVersionName)?.destructured
         ?: throw GradleException("PERCH_VERSION_NAME '$perchVersionName' must start with MAJOR.MINOR.PATCH")
