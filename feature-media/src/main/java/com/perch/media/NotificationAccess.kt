@@ -18,11 +18,16 @@ fun hasNotificationAccess(context: Context): Boolean =
 
 /** Opens Perch's own notification-access switch, or the list on builds without the detail screen. */
 fun openNotificationAccessSettings(context: Context) {
-    val component = ComponentName(context, PerchNotificationListener::class.java)
-    val detail = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
-        .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, component.flattenToString())
     val general = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-    val intent = if (Build.VERSION.SDK_INT >= 30) detail else general
+    val intent = if (Build.VERSION.SDK_INT >= 30) {
+        Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
+            Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+            ComponentName(context, PerchNotificationListener::class.java).flattenToString(),
+        )
+    } else {
+        general
+    }
+
     runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         .onFailure { runCatching { context.startActivity(general.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
 }
