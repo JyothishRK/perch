@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Perch Lite: no notification listener. In some countries Play Protect blocks installs from a browser,
+  messaging app or file manager when an app declares BIND_NOTIFICATION_LISTENER_SERVICE, so Lite leaves
+  it out and the Music page explains that it needs the full build.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <service android:name="com.perch.media.PerchNotificationListener" tools:node="remove" />
+    </application>
+</manifest>

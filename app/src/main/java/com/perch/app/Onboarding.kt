@@ -70,6 +70,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.perch.media.NOTIFICATION_ACCESS_DISCLOSURE
 import com.perch.media.hasNotificationAccess
+import com.perch.media.isMusicAvailable
 import com.perch.media.openNotificationAccessSettings
 import com.perch.photos.readImagesPermission
 import com.perch.timer.Missing
@@ -264,7 +265,7 @@ private fun Checklist() {
         if (Build.VERSION.SDK_INT >= 34) {
             add(SetupItem("Full-screen alarms", "So a ringing alarm lights up the screen, even when locked.", Missing.FULL_SCREEN !in s.missing) { Missing.FULL_SCREEN.fix(context) })
         }
-        add(SetupItem("Music controls", "So the Music page can show and control what's playing.", s.music) { disclose = true })
+        if (isMusicAvailable(context)) add(SetupItem("Music controls", "So the Music page can show and control what's playing.", s.music) { disclose = true })
         add(
             SetupItem("Photos (optional)", "So the Photos page can show a folder from this phone.", s.photos) {
                 if (!askedPhotos) {

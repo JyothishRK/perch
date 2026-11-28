@@ -133,6 +133,7 @@ fun NowPlayingPage() {
     PageScaffold(showCornerClock = true) {
         val t = ui.track
         when {
+            !vm.musicAvailable -> Message(LITE_MUSIC_MESSAGE, null, {})
             !ui.accessGranted -> Message(
                 "Perch needs notification access to show and control what's playing",
                 "Open settings", { showDisclosure = true },

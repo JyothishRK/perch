@@ -10,6 +10,7 @@ android {
         minSdk = 29
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        missingDimensionStrategy("edition", "full")
     }
     targetProjectPath = ":app"
 }

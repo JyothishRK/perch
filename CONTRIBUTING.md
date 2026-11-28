@@ -82,14 +82,14 @@ PERCH_KEY_ALIAS=...
 PERCH_KEY_PASSWORD=...
 ```
 
-Without a keystore, `assembleRelease` builds `app-release-unsigned.apk`. With a keystore but a missing
+Without a keystore, `assembleRelease` builds unsigned APKs (`app-full-release-unsigned.apk` and `app-lite-release-unsigned.apk`; Lite has no notification listener, see README > Install). With a keystore but a missing
 password, or with `-Pperch.requireSigning=true` (tag builds in CI), a release build fails and names
 what is missing. Switching an installed phone from the debug key to the upload key needs an uninstall,
 which wipes alarms, the Claude key and imported photos.
 
 ### Version
 
-`PERCH_VERSION_NAME` (env or Gradle property) sets the version, default `3.0.0-dev`. versionCode is
+`PERCH_VERSION_NAME` (env or Gradle property) sets the version, default `3.0.1-dev`. versionCode is
 `MAJOR*10000 + MINOR*100 + PATCH` unless `PERCH_VERSION_CODE` is set. CI takes it from the `vX.Y.Z` tag.
 
 ### Dependencies

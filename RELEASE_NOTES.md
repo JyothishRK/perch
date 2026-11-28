@@ -2,16 +2,30 @@ Perch is an Android desk display: a big clock, timers and alarms, what's playing
 
 ## Install
 
-1. Download `perch-<version>.apk` below and open it on your phone (allow installs from your browser or file manager).
-2. **If you used an earlier test build of Perch, uninstall it first.** This release is signed with a new key, so Android won't update over the old build, and uninstalling removes its alarms, Claude sign-in code and downloaded photos.
+There are two APKs below:
+
+- `perch-<version>.apk`: full Perch, including the Music page.
+- `perch-<version>-lite.apk`: everything except the Music page. Use it if Play Protect says **"App blocked to protect your device"**.
+
+1. Download one and open it on your phone (allow installs from your browser or file manager).
+2. **If you used an earlier test build of Perch, uninstall it first.** Releases are signed with a new key, so Android won't update over a test build.
 3. Open Perch and follow the short setup. For alarms you can rely on, allow notifications and, on Xiaomi/Oppo/realme/Vivo phones, auto-launch and unrestricted battery (Settings > Setup checklist in Perch shows what's missing).
-4. Music controls: on Android 13+, a sideloaded app first needs App info > ⋮ > Allow restricted settings before you can grant notification access.
+4. Music controls (full build): on Android 13+, a sideloaded app first needs App info > ⋮ > Allow restricted settings before you can grant notification access.
+
+### Blocked by Play Protect?
+
+In some countries Play Protect blocks browser installs of any app that asks for notification access, which the full build needs for the Music page (Perch never reads your notifications). Keep Play Protect on and install the **Lite** APK instead: it has everything except the Music page. (Installing the full APK from a computer with `adb install` also works.)
 
 ## Check the download
 
-- SHA-256 of the APK: in `perch-<version>.apk.sha256` below (`shasum -a 256 perch-<version>.apk`).
+- SHA-256 of each APK: in the matching `.sha256` file below (`shasum -a 256 perch-<version>.apk`).
 - Signing certificate SHA-256: `4e0e9ae318b93f2aea15d523d395a97bb44982c87853ed51cbfea46094fc6ae9`
   (`apksigner verify --print-certs perch-<version>.apk`).
+
+## What's new in 3.0.1
+
+- New **Perch Lite** APK without notification access, so it installs where Play Protect blocks the full build.
+- The app icon now shows in the installer and Play Protect dialogs instead of the generic Android robot.
 
 ## What's new in 3.0
 
