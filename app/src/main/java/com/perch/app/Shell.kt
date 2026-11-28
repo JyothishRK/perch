@@ -1,5 +1,7 @@
 package com.perch.app
 
+import com.perch.core.log.PerchLog
+import kotlinx.coroutines.CancellationException
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -173,7 +175,13 @@ private fun ShellPager(
         snapshotFlow { pages.getOrElse(pagerState.currentPage) { Page.CLOCK } }.collect {
             onShown(it)
             pageVisibility.setCurrent(it)
-            settings.setLastPage(it)
+            try {
+                settings.setLastPage(it)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PerchLog.w("Shell", "couldn't save the last page", e) // e.g. a full disk: not worth a crash
+            }
         }
     }
 
