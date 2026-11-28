@@ -1,5 +1,7 @@
 package com.perch.app
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.LocalContentColor
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -83,8 +85,18 @@ const val CHECKLIST_STEP = 2
  * permissions checklist. Skip is always one tap away; nothing here is required for the clock to run.
  * Settings re-opens it at [startStep] = [CHECKLIST_STEP] as "Setup checklist".
  */
+// These sheets draw straight over the pager, outside any Surface, so LocalContentColor would default to black
+// and every Text without an explicit color would vanish on the black background.
 @Composable
-fun Onboarding(startStep: Int = 0, onDone: () -> Unit) {
+fun Onboarding(startStep: Int = 0, onDone: () -> Unit) =
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) { OnboardingContent(startStep, onDone) }
+
+@Composable
+fun GestureHint(onDismiss: () -> Unit) =
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) { GestureHintContent(onDismiss) }
+
+@Composable
+private fun OnboardingContent(startStep: Int, onDone: () -> Unit) {
     var step by rememberSaveable { mutableIntStateOf(startStep.coerceIn(0, STEPS - 1)) }
     BackHandler { if (step > startStep) step-- else onDone() }
     val haptics = LocalHapticFeedback.current
@@ -328,7 +340,7 @@ private fun openAppInfo(context: Context) {
 
 /** UX2: the one-time hint after setup. Any tap dismisses it. */
 @Composable
-fun GestureHint(onDismiss: () -> Unit) {
+private fun GestureHintContent(onDismiss: () -> Unit) {
     BackHandler(onBack = onDismiss)
     Box(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background.copy(alpha = 0.9f)).clickable(onClickLabel = "Dismiss", onClick = onDismiss),
