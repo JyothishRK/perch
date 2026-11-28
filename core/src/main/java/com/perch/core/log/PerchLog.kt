@@ -29,7 +29,7 @@ object PerchLog {
     fun init(filesDir: File, logcat: Boolean) {
         this.logcat = logcat
         val f = File(filesDir, "perch.log")
-        io.execute {
+        safely {
             val old = if (f.exists()) f.readLines().takeLast(MAX_ENTRIES) else emptyList()
             synchronized(buffer) {
                 val fresh = buffer.toList()
@@ -50,7 +50,7 @@ object PerchLog {
 
     fun clear() {
         synchronized(buffer) { buffer.clear() }
-        io.execute { file?.delete() }
+        safely { file?.delete() }
     }
 
     private fun log(priority: Int, level: String, tag: String, msg: String, t: Throwable?) {
@@ -63,11 +63,14 @@ object PerchLog {
             while (buffer.size > MAX_ENTRIES) buffer.removeFirst()
             file
         } ?: return
-        io.execute {
+        safely {
             target.appendText(line + "\n")
             if (target.length() > MAX_FILE_BYTES) target.writeText(entries().joinToString("\n", postfix = "\n"))
         }
     }
+
+    /** Logging must never take the app down: a full disk or unreadable file just loses lines. */
+    private fun safely(block: () -> Unit) = io.execute { runCatching(block) }
 
     private val cookieHeader = Regex("""(?i)\b((?:set-)?cookie\s*[:=]).*""")
     private val bearer = Regex("""(?i)\b(bearer|basic)\s+\S+""")
