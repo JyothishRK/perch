@@ -81,5 +81,6 @@ run the tests and send a change.
 
 ## Licence
 
-Perch is [MIT licensed](LICENSE). The Oswald and Inter fonts are bundled under the SIL Open Font License.
+Perch is [MIT licensed](LICENSE). The Oswald and Inter fonts are bundled under the SIL Open Font License, and third-party
+components keep their own licences (see [`app/src/main/assets/licenses/`](app/src/main/assets/licenses/)).
 Perch is not affiliated with Apple, Google or Anthropic.
