@@ -76,7 +76,7 @@ fun ClaudeSettingsSection() {
         Text(statusLine(state), style = MaterialTheme.typography.bodyLarge, color = muted)
 
         Row(
-            Modifier.fillMaxWidth().toggleable(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
                 value = settings.enabled, enabled = connected, role = Role.Switch, onValueChange = { vm.setEnabled(it) },
             ),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -90,12 +90,14 @@ fun ClaudeSettingsSection() {
             Text("Organization", style = MaterialTheme.typography.titleSmall)
             settings.orgs.forEach { org ->
                 Row(
-                    Modifier.fillMaxWidth().selectable(
+                    // UX12: the whole row is the radio, at least 48 dp tall.
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
                         selected = org.uuid == settings.orgUuid, role = Role.RadioButton, onClick = { vm.selectOrg(org) },
                     ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    RadioButton(selected = org.uuid == settings.orgUuid, onClick = null)
+                    RadioButton(selected = org.uuid == settings.orgUuid, onClick = null, modifier = Modifier.padding(end = 12.dp))
+
                     Text(listOfNotNull(org.name, org.plan).joinToString(" · "), style = MaterialTheme.typography.bodyLarge)
                 }
             }

@@ -21,6 +21,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.heightIn
+import com.perch.core.ui.perchSwitchColors
+
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
@@ -99,14 +103,20 @@ fun PhotoSettingsSection(vm: PhotoSettingsViewModel = hiltViewModel()) {
             valueRange = SettingsRepository.PHOTO_INTERVAL_RANGE.first.toFloat()..SettingsRepository.PHOTO_INTERVAL_RANGE.last.toFloat(),
         )
 
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Shuffle")
-            Switch(shuffle, vm::setShuffle)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Hide photos (shows a plain tile)")
-            Switch(hidden == true, vm.privacy::setHidden, enabled = hidden != null)
-        }
+        SwitchRow("Shuffle", shuffle, onChange = vm::setShuffle)
+        SwitchRow("Hide photos (shows a plain tile)", hidden == true, enabled = hidden != null, onChange = vm.privacy::setHidden)
+    }
+}
+
+/** UX12: the whole row is the switch, at least 48 dp tall. */
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f))
+        Switch(checked, onCheckedChange = null, enabled = enabled, colors = perchSwitchColors())
     }
 }
 
@@ -114,7 +124,7 @@ fun PhotoSettingsSection(vm: PhotoSettingsViewModel = hiltViewModel()) {
 @Composable
 private fun SourceRow(label: String, selected: Boolean, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton, onClick = onClick),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected, role = Role.RadioButton, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RadioButton(selected, onClick = null, modifier = Modifier.padding(12.dp))
