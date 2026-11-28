@@ -126,3 +126,11 @@ code", 48 dp rows, licences page, splash, monochrome icon, haptics.
 
 Still open for the Phase 2.5 gate: after-screenshots on the phone (fresh-install walk is in Phase 4), and the
 usability test with 2–3 people (owner; script at the end of UX.md).
+
+## Phase 3, part 2: UI tests and performance setup (2026-11-28)
+
+T-21 `RingingScreenTest`, T-22 `AlarmEditorSaveTest`, T-23/T-24 `PagerTest` run on the JVM under Robolectric.
+`:baselineprofile` module (baseline profile generator + Macrobenchmark `coldStart` and `pagerSwipe`) compiles;
+`androidx.profileinstaller` added to the app. Gate `clean assembleDebug assembleRelease test lint`: **BUILD
+SUCCESSFUL, 197 unit tests**, 0 failures. Benchmark numbers against the qa.md targets still need a run on the
+phone (`./gradlew :baselineprofile:connectedBenchmarkReleaseAndroidTest`).
