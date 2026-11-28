@@ -20,6 +20,7 @@ import com.google.android.gms.tasks.Task
 import com.perch.core.log.PerchLog
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -78,7 +79,9 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
 
     internal val dir = File(app.filesDir, "gphotos")
     private val client = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> PerchLog.w(TAG, "background work failed", e) },
+    )
     private val nudge = Channel<Unit>(Channel.CONFLATED)
     private var job: Job? = null
     @Volatile private var token: String? = null
