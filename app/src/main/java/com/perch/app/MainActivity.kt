@@ -11,7 +11,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
+
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.runtime.collectAsState
@@ -52,6 +54,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen() // UX14: before super, so the starting theme hands over to Theme.Perch
         super.onCreate(savedInstanceState)
         // Self-heal after force-stop or a revoked-then-regranted exact-alarm permission. Only on a user launch,
         // never on a receiver cold start, where it would race the fire handling.

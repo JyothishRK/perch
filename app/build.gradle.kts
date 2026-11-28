@@ -83,6 +83,8 @@ dependencies {
     implementation(project(":feature-claude"))
     implementation(project(":feature-photos"))
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.core.splashscreen) // UX14
+
     implementation(libs.hilt.android) // Hilt plugin requires a direct dependency
     ksp(libs.hilt.compiler)
     debugImplementation(libs.compose.ui.tooling)
