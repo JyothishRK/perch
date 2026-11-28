@@ -310,7 +310,7 @@ never read by Claude). `./gradlew -Pperch.requireSigning=true :app:assembleRelea
   cancels cleanly; notifications re-allowed, music listener and battery exemption restored over adb.
 
 TODO for the owner:
-- Re-enable auto-launch for Perch on the realme (the reinstall reset it again).
-- Add the SHA-1 above to the Android OAuth client for `com.perch.app` in GCP project perch-515917, or Google Photos
-  sign-in fails on the release build.
+- ~~Re-enable auto-launch~~ done 2026-11-28.
+- ~~Add the release SHA-1 to GCP~~ done 2026-11-28 (client "Perch Android Release", package com.perch.app; can take
+  up to a few hours to start working).
 - Keep a backup of the keystore and its password together (e.g. ~/Documents/perch plus a password manager).
