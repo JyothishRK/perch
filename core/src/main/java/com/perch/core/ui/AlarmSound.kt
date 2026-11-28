@@ -46,6 +46,27 @@ fun alarmSoundTitle(context: Context, uri: String?, nullLabel: String): String {
     val target = uri?.let(Uri::parse)
         ?: RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_ALARM)
         ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-    val title = RingtoneManager.getRingtone(context, target)?.getTitle(context) ?: "Unknown"
-    return if (uri == null) "$nullLabel ($title)" else title
+    val title = readableToneTitle(runCatching { RingtoneManager.getRingtone(context, target)?.getTitle(context) }.getOrNull())
+    return when {
+        uri == null -> if (title == null) nullLabel else "$nullLabel ($title)"
+        else -> title ?: "Chosen sound"
+    }
 }
+
+/**
+ * UX8: some phones title their tones by file name ("ringtone_008", "alarm-02.ogg"). Turn those into words
+ * ("Ringtone 8"); a real title is kept as it is. null for nothing usable.
+ */
+fun readableToneTitle(raw: String?): String? {
+    val t = raw?.trim().takeUnless { it.isNullOrEmpty() } ?: return null
+    if (' ' in t || !Regex("""[_\-.\d]""").containsMatchIn(t)) return t
+    val words = t.substringBeforeLast('.').takeIf { '.' in t && t.substringAfterLast('.').length in 2..4 && !t.substringAfterLast('.').all(Char::isDigit) }
+        .let { it ?: t }
+        .split('_', '-', '.')
+        .flatMap { Regex("""\d+|\D+""").findAll(it).map { m -> m.value }.toList() }
+        .filter { it.isNotEmpty() }
+        .map { w -> if (w.all(Char::isDigit)) w.trimStart('0').ifEmpty { "0" } else w.lowercase() }
+    if (words.isEmpty()) return null
+    return words.joinToString(" ").replaceFirstChar { it.uppercase() }
+}
+
