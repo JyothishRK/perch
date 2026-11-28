@@ -72,3 +72,26 @@ photos and Claude account. Phase 4 retakes them from a seeded demo state for the
 UX1 onboarding, UX2 gesture discoverability, UX3 editors under the status bar, UX4 Photos gear overlap plus
 undo, UX5 plain error messages, UX6 test sound and silent-alarm warning, UX7 Settings structure.
 Decision needed: UX9 (rename "session key").
+
+## Usability test script (item 10)
+
+Run this with 2–3 people who haven't used Perch. Use a fresh install, phone on its side on a stand, Perch
+open on the Clock. Say only: "This is a desk clock app. Please think aloud. I can't help, but you can
+give up on any task." Time each task from the moment you finish reading it to when they say "done" or
+give up. Don't hint.
+
+| # | Task (read aloud) | Success means | Time | Errors / wrong turns | Quotes |
+|---|---|---|---|---|---|
+| T1 | "Set an alarm for 6:30 tomorrow morning." | An enabled 6:30 AM alarm exists | | | |
+| T2 | "Start a 10-minute timer." | A 10:00 timer is running | | | |
+| T3 | "Make the music you're playing on this phone show up and pause it from Perch." | Now playing shows the track and pause works (includes granting notification access) | | | |
+| T4 | "Add a few of your own photos to the photo frame." | The Photos page shows a photo they picked (local folder or Google Photos) | | | |
+| T5 | "Make the screen dim at night so it doesn't light up the room." | Dim at night is on, with times set | | | |
+
+Then ask:
+1. "What was the hardest part?"
+2. "Was anything confusing about moving between screens?"
+3. "On a scale of 1 to 5, how confident are you the alarm will ring?"
+
+Record time on task, errors (wrong page, wrong menu, backtracking), and quotes in the table, one copy per
+person. Fix anything two or more people stumbled on.
