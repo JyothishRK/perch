@@ -22,10 +22,13 @@ In some countries Play Protect blocks browser installs of any app that asks for 
 - Signing certificate SHA-256: `4e0e9ae318b93f2aea15d523d395a97bb44982c87853ed51cbfea46094fc6ae9`
   (`apksigner verify --print-certs perch-<version>.apk`).
 
+## What's new in 3.0.2
+
+- The installer and Play Protect dialogs now show Perch's clock icon instead of the generic Android robot.
+
 ## What's new in 3.0.1
 
 - New **Perch Lite** APK without notification access, so it installs where Play Protect blocks the full build.
-- The app icon now shows in the installer and Play Protect dialogs instead of the generic Android robot.
 
 ## What's new in 3.0
 

@@ -89,7 +89,7 @@ which wipes alarms, the Claude key and imported photos.
 
 ### Version
 
-`PERCH_VERSION_NAME` (env or Gradle property) sets the version, default `3.0.1-dev`. versionCode is
+`PERCH_VERSION_NAME` (env or Gradle property) sets the version, default `3.0.2-dev`. versionCode is
 `MAJOR*10000 + MINOR*100 + PATCH` unless `PERCH_VERSION_CODE` is set. CI takes it from the `vX.Y.Z` tag.
 
 ### Dependencies
