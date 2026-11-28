@@ -21,6 +21,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.heightIn
+import com.perch.core.ui.perchSwitchColors
+
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
@@ -56,7 +60,7 @@ class PhotoSettingsViewModel @Inject constructor(
     val privacy: PhotoPrivacy,
 ) : ViewModel() {
     fun pick(uri: Uri) { viewModelScope.launch { settings.saveFolder(app, uri) } }
-    fun useDefaultFolder() { viewModelScope.launch { settings.setPhotoFolderUri(null) } }
+    fun useDefaultFolder() { viewModelScope.launch { settings.saveFolder(app, null) } }
     fun setSource(s: PhotoSource) { viewModelScope.launch { settings.setPhotoSource(s) } }
     fun setInterval(sec: Int) { viewModelScope.launch { settings.setPhotoIntervalSec(sec) } }
     fun setShuffle(on: Boolean) { viewModelScope.launch { settings.setPhotoShuffle(on) } }
@@ -77,7 +81,6 @@ fun PhotoSettingsSection(vm: PhotoSettingsViewModel = hiltViewModel()) {
     val shownSec = sliding?.toInt() ?: interval
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Photo frame", style = MaterialTheme.typography.titleMedium)
 
         Column(Modifier.selectableGroup()) {
             SourceRow("Local folder", source == PhotoSource.LOCAL_FOLDER) { vm.setSource(PhotoSource.LOCAL_FOLDER) }
@@ -99,14 +102,20 @@ fun PhotoSettingsSection(vm: PhotoSettingsViewModel = hiltViewModel()) {
             valueRange = SettingsRepository.PHOTO_INTERVAL_RANGE.first.toFloat()..SettingsRepository.PHOTO_INTERVAL_RANGE.last.toFloat(),
         )
 
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Shuffle")
-            Switch(shuffle, vm::setShuffle)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Hide photos (shows a plain tile)")
-            Switch(hidden, vm.privacy::setHidden)
-        }
+        SwitchRow("Shuffle", shuffle, onChange = vm::setShuffle)
+        SwitchRow("Hide photos (shows a plain tile)", hidden == true, enabled = hidden != null, onChange = vm.privacy::setHidden)
+    }
+}
+
+/** UX12: the whole row is the switch, at least 48 dp tall. */
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f))
+        Switch(checked, onCheckedChange = null, enabled = enabled, colors = perchSwitchColors())
     }
 }
 
@@ -114,7 +123,7 @@ fun PhotoSettingsSection(vm: PhotoSettingsViewModel = hiltViewModel()) {
 @Composable
 private fun SourceRow(label: String, selected: Boolean, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton, onClick = onClick),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected, role = Role.RadioButton, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RadioButton(selected, onClick = null, modifier = Modifier.padding(12.dp))
@@ -147,7 +156,7 @@ private fun GoogleSection(google: GooglePhotosRepository, addFromGoogle: () -> U
         Text(it, color = if (status.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Text(
-        "Pick up to 2,000 photos at a time. They're saved on this phone, so they keep showing offline.",
+        "Pick up to 2,000 photos at a time. They keep showing offline. $GOOGLE_PHOTOS_DISCLOSURE",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -159,6 +168,11 @@ private fun GoogleSection(google: GooglePhotosRepository, addFromGoogle: () -> U
         dismissButton = { TextButton({ confirmRemove = false }) { Text("Cancel") } },
     )
 }
+
+/** Limited Use disclosure (Photos API policy), shown next to every button that opens the Google Photos picker. */
+internal const val GOOGLE_PHOTOS_DISCLOSURE =
+    "Perch downloads copies of the photos you pick to this phone only, and never uploads or shares them. " +
+        "Perch's use of Google data follows the Google API Services User Data Policy, including the Limited Use requirements."
 
 /** Authorizes (showing Google's account chooser/consent when needed), then starts the picker import. */
 @Composable

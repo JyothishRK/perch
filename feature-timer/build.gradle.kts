@@ -11,6 +11,7 @@ android {
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig { minSdk = 29 }
     buildFeatures { compose = true }
+    testOptions.unitTests.isIncludeAndroidResources = true // Robolectric (T-01..T-03, T-20)
 }
 
 kotlin { jvmToolchain(21) }
@@ -30,4 +31,10 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.turbine)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.androidx.test.ext.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4) // T-21, T-22: Compose UI tests on the JVM
+    debugImplementation(libs.compose.ui.test.manifest)
 }

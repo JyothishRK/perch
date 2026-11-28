@@ -71,4 +71,34 @@ class GooglePhotosIndexTest {
         assertEquals("This month", agoLabel(LocalDate.of(2026, 11, 1), today))
         assertEquals("This month", agoLabel(LocalDate.of(2026, 11, 30), today)) // clock skew / future
     }
+
+    @Test fun diskFullIsRecognisedThroughCauses() {
+        assertTrue(isDiskFull(java.io.IOException("write failed: ENOSPC (No space left on device)")))
+        assertTrue(isDiskFull(RuntimeException("wrapped", java.io.IOException("No space left on device"))))
+        assertFalse(isDiskFull(java.io.IOException("Connection reset")))
+        assertFalse(isDiskFull(java.io.IOException()))
+    }
+
+    @Test fun tokenGoesOnlyToGooglePhotosContentHosts() {
+        assertTrue(isPhotosContentUrl("https://lh3.googleusercontent.com/ppa/abc"))
+        assertTrue(isPhotosContentUrl("https://lh4.googleusercontent.com/x"))
+        assertFalse(isPhotosContentUrl("http://lh3.googleusercontent.com/ppa/abc")) // not https
+        assertFalse(isPhotosContentUrl("https://googleusercontent.com.evil.example/x"))
+        assertFalse(isPhotosContentUrl("https://evilgoogleusercontent.com/x"))
+        assertFalse(isPhotosContentUrl("https://lh3.googleusercontent.com@evil.example/x"))
+        assertFalse(isPhotosContentUrl("https://user@lh3.googleusercontent.com/x"))
+        assertFalse(isPhotosContentUrl("https://lh3.example/a1"))
+        assertFalse(isPhotosContentUrl("not a url"))
+        assertFalse(isPhotosContentUrl(null))
+    }
+
+    @Test fun pickerOpensOnlyOnPhotosGoogleCom() {
+        assertTrue(isPickerUri("https://photos.google.com/picker/abc123"))
+        assertFalse(isPickerUri("http://photos.google.com/picker/abc123"))
+        assertFalse(isPickerUri("intent://photos.google.com/#Intent;end"))
+        assertFalse(isPickerUri("https://sites.google.com/picker"))
+        assertFalse(isPickerUri("https://photos.google.com.evil.example/picker"))
+        assertFalse(isPickerUri("https://photos.google.com@evil.example/"))
+        assertFalse(isPickerUri(null))
+    }
 }

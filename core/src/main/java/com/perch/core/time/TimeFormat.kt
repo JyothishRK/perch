@@ -10,14 +10,24 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import com.perch.core.settings.TimeFormatPref
 import java.time.format.DateTimeFormatter
+
 import java.time.temporal.TemporalAccessor
 
 /*
- * The one place that decides how a wall-clock time is written. It follows the phone's 12/24 h
+ * The one place that decides how a wall-clock time is written. It follows Settings > Display > Clock format
+ * (UX7), which defaults to the phone's 12/24 h
  * setting (owner decision Q1). Outside Compose, read [ClockTicker.is24Hour]; inside, use
  * [rememberIs24Hour] / [rememberTimeFormatter], which recompose when the setting changes.
  */
+
+/** UX7: Perch's 12/24 h choice wins; SYSTEM falls back to the phone's setting. */
+fun resolveIs24Hour(pref: TimeFormatPref, system24: Boolean): Boolean = when (pref) {
+    TimeFormatPref.SYSTEM -> system24
+    TimeFormatPref.H12 -> false
+    TimeFormatPref.H24 -> true
+}
 
 /** "HH:mm" in 24 h; "h:mm" in 12 h, or "h:mm a" when [amPm] is true. */
 fun timePattern(is24Hour: Boolean, amPm: Boolean = false): String = when {

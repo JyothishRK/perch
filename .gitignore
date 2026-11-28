@@ -13,3 +13,6 @@ build/
 *.keystore
 *.jks
 marketing/
+
+# UX audit screenshots: taken on the owner's phone, contain personal photos and account data
+REVIEW/prod/ux/

@@ -78,3 +78,17 @@ fun timerEndAfterReschedule(
     // (force-stopped, or an OEM blocking auto-launch): only the wall clock is left then.
     return if (afterBoot || left == null || left > totalMs) endAtMs else nowMs + left.coerceAtLeast(0)
 }
+
+/** Slack for [isAlreadyHandledFire]: AlarmManager delivers on time or late, never this early. */
+const val FIRE_SLACK_MS = 60_000L
+
+/**
+ * M8: a fire for an alarm whose [nextAt] is already well in the future was handled before (it moved on to
+ * the next day). This happens when LOCKED_BOOT_COMPLETED and BOOT_COMPLETED both re-arm a just-due repeating
+ * alarm in the past. A null [nextAt] (rows from before C3) is not known to be handled, so it rings.
+ */
+fun isAlreadyHandledFire(nextAt: Long?, nowMs: Long, slackMs: Long = FIRE_SLACK_MS): Boolean =
+    nextAt != null && nextAt > nowMs + slackMs
+
+/** Ms until the next whole wall-clock minute (time-zone offsets are whole minutes). Never 0, so a loop can't spin. */
+fun msToNextMinute(nowMs: Long): Long = 60_000 - Math.floorMod(nowMs, 60_000L)

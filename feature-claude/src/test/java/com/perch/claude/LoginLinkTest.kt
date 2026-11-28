@@ -50,4 +50,15 @@ class LoginLinkTest {
         assertFalse(isAllowedLoginUrl("https://notgoogle.com/"))
         assertFalse(isAllowedLoginUrl(null))
     }
+
+    @Test fun navigationHostsAreExact() {
+        assertTrue(isAllowedLoginUrl("https://www.claude.ai/login"))
+        assertTrue(isAllowedLoginUrl("https://CLAUDE.AI/login"))
+        assertFalse(isAllowedLoginUrl("https://evil.claude.ai/login"))
+        assertFalse(isAllowedLoginUrl("https://sites.google.com/x"))
+        assertFalse(isAllowedLoginUrl("https://google.com/"))
+        assertFalse(isAllowedLoginUrl("https://user-content.anthropic.com/x"))
+        assertFalse(isAllowedLoginUrl("https://claude.ai.evil.com/"))
+        assertFalse(isAllowedLoginUrl("https://evil.com@claude.ai.evil.com/"))
+    }
 }

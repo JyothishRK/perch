@@ -59,8 +59,9 @@ internal fun deriveState(
         stale = now - cached.fetchedAt > STALE_AFTER_MS,
         plan = plan,
         problem = when (error) {
-            FetchError.UNAVAILABLE -> "Usage unavailable"
-            FetchError.TRANSIENT -> "Couldn't refresh"
+            FetchError.UNAVAILABLE -> "Couldn't update. Pull down to try again."
+            FetchError.TRANSIENT -> "Couldn't update. Trying again soon."
+
             else -> null
         },
         now = now,

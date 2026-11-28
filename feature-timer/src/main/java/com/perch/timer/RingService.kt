@@ -24,8 +24,10 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.core.net.toUri
 import com.perch.core.log.PerchLog
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -61,7 +63,24 @@ data class Ring(
 
     /** This ring started while [current] was still going: keep both labels. */
     fun mergedWith(current: Ring?): Ring = if (current == null) this else copy(earlier = current.rings)
+
+    internal fun toSaved(startedAt: Long) = SavedRing(displayLabel, rings.firstNotNullOfOrNull { it.alarmId } ?: 0, startedAt)
 }
+
+/** M8: the ring that is going, kept in device-protected prefs so one cut off by process death is reported. */
+internal data class SavedRing(val label: String, val alarmId: Int, val startedAt: Long) {
+    fun encode() = "$alarmId,$startedAt,$label"
+
+    companion object {
+        fun decode(s: String?): SavedRing? {
+            val parts = s?.split(',', limit = 3)?.takeIf { it.size == 3 } ?: return null
+            return SavedRing(parts[2], parts[0].toIntOrNull() ?: return null, parts[1].toLongOrNull() ?: return null)
+        }
+    }
+}
+
+/** A ring saved as going while nothing rings in this process was cut off (the process died mid-ring). */
+internal fun lostRing(saved: SavedRing?, ringingNow: Boolean): SavedRing? = saved?.takeIf { !ringingNow }
 
 /**
  * Owns the ring: foreground service (type systemExempted), looping sound on the alarm stream,
@@ -69,7 +88,8 @@ data class Ring(
  * the 10 minute auto-stop. If the service cannot start, a fallback notification rings on its own.
  */
 class RingService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    // M7: a failure in one job is logged; it must not take the process (and the ring) down.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + CoroutineExceptionHandler { _, e -> PerchLog.e(TAG, "ring job failed", e) })
     private var player: MediaPlayer? = null
     private var autoStop: Job? = null
     private var playJob: Job? = null
@@ -92,14 +112,12 @@ class RingService : Service() {
                     intent.getBooleanExtra(EXTRA_TIMER, false),
                 ),
             )
-            ACTION_SNOOZE -> {
-                _current.value?.rings?.filter { it.snooze && !it.isTimer }?.forEach(timerDeps().scheduler()::snooze)
-                stop()
+            ACTION_SNOOZE -> finishAfter { ring ->
+                ring.rings.filter { it.snooze && !it.isTimer }.forEach { timerDeps().scheduler().snooze(it) }
             }
             ACTION_REPOST -> repost()
-            ACTION_PLUS_MINUTE -> {
-                _current.value?.rings?.firstOrNull { it.isTimer }?.let { timerDeps().scheduler().addMinute(it.label) }
-                stop()
+            ACTION_PLUS_MINUTE -> finishAfter { ring ->
+                ring.rings.firstOrNull { it.isTimer }?.let { timerDeps().scheduler().addMinute(it.label) }
             }
             else -> stop()
         }
@@ -110,7 +128,13 @@ class RingService : Service() {
         val ring = newRing.mergedWith(_current.value)
         releasePlayback()
         fallbackActive = false
-        _current.value = ring
+        publish(this, ring)
+        // M3: armed before anything can fail, so every path (fallback included) ends within 10 min.
+        autoStop = scope.launch {
+            delay(AUTO_STOP_MS)
+            PerchLog.i(TAG, "auto-stop after 10 min")
+            stop()
+        }
         try {
             ensureChannels(this)
             val notification = notification(this, ring, CHANNEL_RING)
@@ -120,13 +144,18 @@ class RingService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
         } catch (e: Exception) {
-            PerchLog.e(TAG, "startForeground failed, using fallback notification", e)
-            fallback(this, ring)
+            PerchLog.e(TAG, "startForeground failed (${e.javaClass.simpleName}), using fallback notification", e)
+            fallback(this, ring) // releases the wakelock: the notification rings by itself
             fallbackActive = true
+            publish(this, ring, persist = false) // the notification outlives the process; nothing to report
             // startForegroundService() still requires a startForeground() call or the system kills the process.
-            // Retry once without the explicit type; if that also fails the insistent fallback notification still rings.
+            // Retry once without the explicit type; if that also fails, stop the service (the insistent fallback
+            // notification keeps ringing and times out by itself) instead of waiting for the system to crash us.
             runCatching { startForeground(NOTIFICATION_ID, notification(this, ring, CHANNEL_FALLBACK)) }
-                .onFailure { PerchLog.e(TAG, "startForeground retry failed", it) }
+                .onFailure {
+                    PerchLog.e(TAG, "startForeground retry failed (${it.javaClass.simpleName}), stopping the service", it)
+                    stopSelf() // onDestroy cancels the auto-stop; the notification's own timeout ends it
+                }
             return
         }
         // Works when Perch is on screen (desk mode); otherwise background starts are blocked and the FSI takes over.
@@ -138,11 +167,6 @@ class RingService : Service() {
             } finally {
                 RingWakeLock.release()
             }
-        }
-        autoStop = scope.launch {
-            delay(AUTO_STOP_MS)
-            PerchLog.i(TAG, "auto-stop after 10 min")
-            stop()
         }
     }
 
@@ -201,6 +225,23 @@ class RingService : Service() {
             .onFailure { PerchLog.e(TAG, "re-posting the ring notification failed", it) }
     }
 
+    /**
+     * Silences at once, but keeps the service (and so the process) up until [work] has written its state (M8),
+     * then stops, unless a new ring started meanwhile.
+     */
+    private fun finishAfter(work: suspend (Ring) -> Unit) {
+        val ring = _current.value ?: return stop()
+        releasePlayback()
+        scope.launch {
+            try {
+                work(ring)
+            } catch (e: Exception) {
+                PerchLog.e(TAG, "finishing the ring failed", e)
+            }
+            if (_current.value === ring) stop()
+        }
+    }
+
     private fun releasePlayback() {
         autoStop?.cancel()
         playJob?.cancel()
@@ -212,7 +253,7 @@ class RingService : Service() {
     private fun stop() {
         fallbackActive = false
         releasePlayback()
-        _current.value = null
+        publish(this, null)
         NotificationManagerCompat.from(this).cancel(FALLBACK_ID)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -221,7 +262,9 @@ class RingService : Service() {
 
     override fun onDestroy() {
         releasePlayback()
-        if (!fallbackActive) _current.value = null // the fallback notification keeps ringing; keep the page bar
+        // The fallback notification keeps ringing; keep the page bar. Not stop(): the saved ring stays, so a ring
+        // ended without Stop / Snooze / auto-stop is reported as missed (M8).
+        if (!fallbackActive) _current.value = null
         scope.cancel()
     }
 
@@ -237,12 +280,36 @@ class RingService : Service() {
         private const val FALLBACK_ID = 1002
         private const val AUTO_STOP_MS = 10 * 60_000L
 
-        private val ALARM_ATTRS: AudioAttributes = AudioAttributes.Builder()
+        internal val ALARM_ATTRS: AudioAttributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ALARM)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
 
         private val _current = MutableStateFlow<Ring?>(null)
+        private const val PREFS_RING = "active_ring"
+        private const val KEY_RING = "ring"
+        private val ringLock = Any()
+
+        private fun ringPrefs(context: Context) =
+            context.createDeviceProtectedStorageContext().getSharedPreferences(PREFS_RING, Context.MODE_PRIVATE) // before first unlock too
+
+        /** Sets what is ringing and saves it (M8), or forgets the saved one when [persist] is false. */
+        private fun publish(context: Context, ring: Ring?, persist: Boolean = ring != null) = synchronized(ringLock) {
+            _current.value = ring
+            // Never let the bookkeeping stop a ring: a failed write only loses the missed-alarm notice.
+            runCatching {
+                ringPrefs(context).edit {
+                    if (persist && ring != null) putString(KEY_RING, ring.toSaved(System.currentTimeMillis()).encode()) else remove(KEY_RING)
+                }
+            }.onFailure { PerchLog.e(TAG, "saving the ring failed", it) }
+        }
+
+        /** M8: a saved ring that isn't going in this process was cut off; returns it once, then forgets it. */
+        internal fun takeLostRing(context: Context): SavedRing? = synchronized(ringLock) {
+            val prefs = ringPrefs(context)
+            lostRing(SavedRing.decode(prefs.getString(KEY_RING, null)), ringingNow = _current.value != null)
+                ?.also { prefs.edit { remove(KEY_RING) } }
+        }
 
         /** What is ringing now, or null. RingingActivity finishes when this becomes null. */
         val current: StateFlow<Ring?> = _current.asStateFlow()
@@ -256,7 +323,7 @@ class RingService : Service() {
             } catch (e: Exception) {
                 PerchLog.e(TAG, "ring service blocked, using fallback notification", e)
                 val merged = ring.mergedWith(_current.value)
-                _current.value = merged
+                publish(context, merged, persist = false)
                 fallback(context, merged)
             }
         }

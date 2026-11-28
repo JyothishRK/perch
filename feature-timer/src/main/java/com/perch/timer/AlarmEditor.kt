@@ -1,5 +1,7 @@
 package com.perch.timer
 
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -9,6 +11,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +29,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedButton
+import androidx.lifecycle.compose.LifecycleResumeEffect
+
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -32,6 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -53,6 +63,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -83,6 +94,7 @@ internal fun EditorScaffold(
     onConfirm: () -> Unit,
     content: @Composable RowScope.() -> Unit,
 ) {
+    val haptics = LocalHapticFeedback.current // UX16: Save / Start confirm with a tap
     Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         // The dialog is its own window, so the activity's immersive mode doesn't reach it.
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
@@ -94,13 +106,14 @@ internal fun EditorScaffold(
             }
         }
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column {
+            // UX3: OEMs can leave the bars up (or bring them back on focus); never draw Cancel / Save under them.
+            Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp)) {
                     TextButton(onClick = onCancel, Modifier.align(Alignment.CenterStart).height(48.dp)) {
                         Text("Cancel", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal))
                     }
                     Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.align(Alignment.Center))
-                    TextButton(onClick = onConfirm, Modifier.align(Alignment.CenterEnd).height(48.dp), enabled = confirmEnabled) {
+                    TextButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); onConfirm() }, Modifier.align(Alignment.CenterEnd).height(48.dp), enabled = confirmEnabled) {
                         Text(confirmText, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
                     }
                 }
@@ -112,7 +125,14 @@ internal fun EditorScaffold(
 
 /** New alarm when [initial] is null: 07:00, once, snooze on, default sound. */
 @Composable
-internal fun AlarmEditor(initial: AlarmEntity?, defaultSound: String?, onSave: (AlarmEntity) -> Unit, onDelete: () -> Unit, onCancel: () -> Unit) {
+internal fun AlarmEditor(
+    initial: AlarmEntity?,
+    defaultSound: String?,
+    onSave: (AlarmEntity) -> Unit,
+    onDelete: () -> Unit,
+    onCancel: () -> Unit,
+    is24h: Boolean = rememberIs24Hour(), // T-22 seam: tests pass it instead of standing up the Hilt ClockTicker
+) {
     var hour by remember { mutableIntStateOf(initial?.hour ?: 7) }
     var minute by remember { mutableIntStateOf(initial?.minute ?: 0) }
     var label by remember { mutableStateOf(initial?.label.orEmpty()) }
@@ -120,11 +140,10 @@ internal fun AlarmEditor(initial: AlarmEntity?, defaultSound: String?, onSave: (
     var sound by remember { mutableStateOf(initial?.soundUri) }
     var snooze by remember { mutableStateOf(initial?.snooze ?: true) }
     val context = LocalContext.current
-    val is24h = rememberIs24Hour()
     val locale = LocalConfiguration.current.locales[0]
 
     EditorScaffold(
-        title = if (initial == null) "Add Alarm" else "Edit Alarm",
+        title = if (initial == null) "Add alarm" else "Edit alarm",
         confirmText = "Save",
         confirmEnabled = true,
         onCancel = onCancel,
@@ -133,19 +152,22 @@ internal fun AlarmEditor(initial: AlarmEntity?, defaultSound: String?, onSave: (
             onSave(base.copy(hour = hour, minute = minute, label = label.trim(), days = days, soundUri = sound, snooze = snooze, enabled = true))
         },
     ) {
-        Row(Modifier.weight(0.45f).fillMaxHeight(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            if (is24h) {
-                Wheel(24, hour, { hour = it }, ::twoDigits, "Hour")
-            } else {
-                val (h12, pm) = to12h(hour)
-                Wheel(12, h12 - 1, { hour = to24h(it + 1, pm) }, { "${it + 1}" }, "Hour")
-            }
-            Colon()
-            Wheel(60, minute, { minute = it }, ::twoDigits, "Minute")
-            if (!is24h) {
-                val amPm = remember(locale) { DateFormatSymbols.getInstance(locale).amPmStrings }
-                val (h12, pm) = to12h(hour)
-                Wheel(2, if (pm) 1 else 0, { hour = to24h(h12, it == 1) }, { amPm[it] }, "AM or PM", loop = false)
+        // AX-11: a time reads hour then minute in every locale; don't mirror the wheels in RTL.
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Row(Modifier.weight(0.45f).fillMaxHeight(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                if (is24h) {
+                    Wheel(24, hour, { hour = it }, ::twoDigits, "Hour")
+                } else {
+                    val (h12, pm) = to12h(hour)
+                    Wheel(12, h12 - 1, { hour = to24h(it + 1, pm) }, { "${it + 1}" }, "Hour")
+                }
+                Colon()
+                Wheel(60, minute, { minute = it }, ::twoDigits, "Minute")
+                if (!is24h) {
+                    val amPm = remember(locale) { DateFormatSymbols.getInstance(locale).amPmStrings }
+                    val (h12, pm) = to12h(hour)
+                    Wheel(2, if (pm) 1 else 0, { hour = to24h(h12, it == 1) }, { amPm[it] }, "AM or PM", loop = false)
+                }
             }
         }
         Column(
@@ -207,9 +229,33 @@ internal fun AlarmEditor(initial: AlarmEntity?, defaultSound: String?, onSave: (
                 )
             }
 
+            // UX6: hear it before relying on it, and say so when it would ring silently.
+            var testing by remember { mutableStateOf(false) }
+            LaunchedEffect(testing) {
+                if (!testing) return@LaunchedEffect
+                try { previewSound(context, previewCandidates(context, sound, defaultSound)) } finally { testing = false }
+            }
+            LifecycleResumeEffect(Unit) { onPauseOrDispose { testing = false } }
+            var recheck by remember { mutableIntStateOf(0) }
+            LifecycleResumeEffect(Unit) { recheck++; onPauseOrDispose {} }
+            val silent by produceState<Missing?>(null, recheck) {
+                value = withContext(Dispatchers.IO) { silentAlarmProblem(missingPermissions(context)) }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = { testing = !testing }, modifier = Modifier.height(48.dp)) {
+                    Text(if (testing) "Stop" else "Test sound", style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+            silent?.let { m ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(m.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { m.fix(context); recheck++ }, modifier = Modifier.height(48.dp)) { Text(m.action) }
+                }
+            }
+
             if (initial != null) {
                 TextButton(onClick = onDelete, Modifier.fillMaxWidth().height(56.dp)) {
-                    Text("Delete Alarm", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
+                    Text("Delete alarm", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
                 }
             }
         }
@@ -224,17 +270,19 @@ internal fun CustomTimerEditor(onStart: (label: String, minutes: Int) -> Unit, o
     var label by remember { mutableStateOf("Timer") }
     val total = hours * 60 + minutes
     EditorScaffold(
-        title = "Custom Timer",
+        title = "Custom timer",
         confirmText = "Start",
         confirmEnabled = total > 0,
         onCancel = onCancel,
         onConfirm = { onStart(label.trim().ifBlank { "Timer" }, total) },
     ) {
-        Row(Modifier.weight(0.45f).fillMaxHeight(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            Wheel(24, hours, { hours = it }, { "$it" }, "Hours")
-            UnitLabel("h")
-            Wheel(60, minutes, { minutes = it }, ::twoDigits, "Minutes")
-            UnitLabel("min")
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) { // AX-11
+            Row(Modifier.weight(0.45f).fillMaxHeight(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                Wheel(24, hours, { hours = it }, { "$it" }, "Hours")
+                UnitLabel("h")
+                Wheel(60, minutes, { minutes = it }, ::twoDigits, "Minutes")
+                UnitLabel("min")
+            }
         }
         Column(Modifier.weight(0.55f).fillMaxHeight().imePadding().verticalScroll(rememberScrollState())) {
             LabelField(label, { label = it }, placeholder = "Timer")

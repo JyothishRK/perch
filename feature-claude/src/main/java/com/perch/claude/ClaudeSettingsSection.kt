@@ -1,6 +1,8 @@
 package com.perch.claude
 
 import android.annotation.SuppressLint
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Message
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -17,6 +19,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -40,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -50,6 +55,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.perch.core.log.PerchLog
 import kotlinx.coroutines.delay
 import java.net.URI
 
@@ -70,7 +76,7 @@ fun ClaudeSettingsSection() {
         Text(statusLine(state), style = MaterialTheme.typography.bodyLarge, color = muted)
 
         Row(
-            Modifier.fillMaxWidth().toggleable(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
                 value = settings.enabled, enabled = connected, role = Role.Switch, onValueChange = { vm.setEnabled(it) },
             ),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -84,12 +90,14 @@ fun ClaudeSettingsSection() {
             Text("Organization", style = MaterialTheme.typography.titleSmall)
             settings.orgs.forEach { org ->
                 Row(
-                    Modifier.fillMaxWidth().selectable(
+                    // UX12: the whole row is the radio, at least 48 dp tall.
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
                         selected = org.uuid == settings.orgUuid, role = Role.RadioButton, onClick = { vm.selectOrg(org) },
                     ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    RadioButton(selected = org.uuid == settings.orgUuid, onClick = null)
+                    RadioButton(selected = org.uuid == settings.orgUuid, onClick = null, modifier = Modifier.padding(end = 12.dp))
+
                     Text(listOfNotNull(org.name, org.plan).joinToString(" · "), style = MaterialTheme.typography.bodyLarge)
                 }
             }
@@ -106,6 +114,7 @@ fun ClaudeSettingsSection() {
             OutlinedButton(onClick = { showLogin = true }) { Text("Sign in with email") }
             if (connected) TextButton(onClick = { vm.disconnect() }) { Text("Disconnect") }
         }
+        NotAffiliated()
     }
 
     if (showLogin) {
@@ -126,10 +135,26 @@ private fun statusLine(state: ClaudeUiState): String = when (state) {
     ClaudeUiState.Loading -> "Checking…"
     ClaudeUiState.NotConnected -> "Not connected."
     ClaudeUiState.Disabled -> "Connected. Usage page is turned off."
-    ClaudeUiState.KeyRejected -> "claude.ai didn't accept this key. Paste it again, making sure it is complete."
-    ClaudeUiState.Reconnect -> "Session expired. Paste a new session key or sign in again."
-    ClaudeUiState.Unavailable -> "Connected, but claude.ai didn't return usage."
+    ClaudeUiState.KeyRejected -> "Claude didn't accept this sign-in code. Paste it again, making sure it's complete."
+    ClaudeUiState.Reconnect -> "Signed out of Claude. Paste a new sign-in code or sign in again."
+    ClaudeUiState.Unavailable -> "Connected, but Claude didn't send usage yet. Perch will try again."
+
     is ClaudeUiState.Shown -> "Connected" + (state.plan?.let { " · $it" } ?: "") + "."
+}
+
+/** Clears the clipboard if it still holds the key that was just pasted. */
+private fun clearClipIfKey(context: Context, submitted: String) {
+    runCatching {
+        val cm = context.getSystemService(ClipboardManager::class.java) ?: return
+        val clip = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text
+        if (clipHoldsKey(clip, submitted)) cm.clearPrimaryClip()
+    }
+}
+
+/** True if [clip] contains the session key in [submitted] (the raw text that was connected). */
+internal fun clipHoldsKey(clip: CharSequence?, submitted: String): Boolean {
+    val key = normalizeSessionKey(submitted) ?: return false
+    return clip?.contains(key) == true
 }
 
 @Composable
@@ -137,25 +162,33 @@ private fun PasteKey(onSubmit: (String, (ConnectResult) -> Unit) -> Unit, reconn
     var value by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     val focus = remember { FocusRequester() }
+    val context = LocalContext.current
     LaunchedEffect(focusSignal) { if (focusSignal > 0) focus.requestFocus() }
     val submit = {
-        onSubmit(value) { r ->
+        val submitted = value
+        onSubmit(submitted) { r ->
             error = when (r) {
                 ConnectResult.OK -> null
-                ConnectResult.INVALID -> "Invalid key: it has spaces or non-ASCII characters. Re-copy it."
-                ConnectResult.STORE_FAILED -> "Couldn't save the key on this phone. Try again."
+                ConnectResult.INVALID -> "That isn't a sign-in code: it has spaces or unusual characters. Copy it again."
+                ConnectResult.STORE_FAILED -> "Couldn't save the sign-in code on this phone. Try again."
             }
-            if (r == ConnectResult.OK) value = ""
+            value = "" // don't keep the key in Compose state, on failure either
+            if (r == ConnectResult.OK) clearClipIfKey(context, submitted)
         }
     }
-    Text("Paste session key (works with Google accounts)", style = MaterialTheme.typography.titleSmall)
-    Text(
+    // UX9: plain label on screen; the technical steps (DevTools, the sessionKey cookie) live only in the how-to.
+    var howTo by rememberSaveable { mutableStateOf(false) }
+    Text("Claude sign-in code (works with Google accounts)", style = MaterialTheme.typography.titleSmall)
+    TextButton(onClick = { howTo = !howTo }, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text(if (howTo) "Hide steps" else "How do I get this?")
+    }
+    if (howTo) Text(
         "1. On a computer, open claude.ai in Chrome and sign in (Google is fine).\n" +
             "2. Open DevTools (F12) > Application > Cookies > https://claude.ai.\n" +
-            "3. Click sessionKey and copy its Value.\n" +
+            "3. Click sessionKey and copy its Value. That is your sign-in code.\n" +
             "4. Send it to this phone, paste it below and tap Connect.\n" +
             "Send it privately (to yourself, not a group chat): anyone with it can use your account. " +
-            "Don't sign out of claude.ai on the computer afterwards, that ends the key.",
+            "Don't sign out of claude.ai on the computer afterwards, that ends the code.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -163,16 +196,16 @@ private fun PasteKey(onSubmit: (String, (ConnectResult) -> Unit) -> Unit, reconn
         OutlinedTextField(
             value = value,
             onValueChange = { value = it; error = null },
-            label = { Text("sessionKey") },
+            label = { Text("Claude sign-in code") },
             singleLine = true,
             isError = error != null,
             supportingText = error?.let { msg -> { Text(msg) } },
             visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { if (value.isNotBlank()) submit() }),
             modifier = Modifier.weight(1f).focusRequester(focus),
         )
-        Button(onClick = submit, enabled = value.isNotBlank()) { Text(if (reconnect) "Replace key" else "Connect") }
+        Button(onClick = submit, enabled = value.isNotBlank()) { Text(if (reconnect) "Replace code" else "Connect") }
     }
 }
 
@@ -236,7 +269,8 @@ private fun LoginDialog(onKey: (String, onFail: () -> Unit) -> Unit, onUsePasteK
                     singleLine = true,
                     isError = linkError,
                     supportingText = if (linkError) ({ Text("Paste the claude.ai link from the email.") }) else null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                    // Password type so the keyboard doesn't learn or suggest the one-time link.
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false, imeAction = ImeAction.Go),
                     modifier = Modifier.weight(1f),
                 )
                 Button(enabled = link.isNotBlank(), onClick = {
@@ -247,7 +281,7 @@ private fun LoginDialog(onKey: (String, onFail: () -> Unit) -> Unit, onUsePasteK
             }
             if (keyRejected) {
                 Text(
-                    "Signed in, but Perch couldn't use the session key it got. Close this and paste the key instead.",
+                    "Signed in, but Perch couldn't use the sign-in code it got. Close this and paste the code instead.",
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -258,11 +292,11 @@ private fun LoginDialog(onKey: (String, onFail: () -> Unit) -> Unit, onUsePasteK
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        "Google sign-in doesn't work inside apps. Use Paste session key instead.",
+                        "Google sign-in doesn't work inside apps. Paste a Claude sign-in code instead.",
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    Button(onClick = onUsePasteKey) { Text("Paste session key") }
+                    Button(onClick = onUsePasteKey) { Text("Paste sign-in code") }
                 }
             }
             AndroidView(
@@ -270,7 +304,7 @@ private fun LoginDialog(onKey: (String, onFail: () -> Unit) -> Unit, onUsePasteK
                     WebView(ctx).apply {
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
-                        CookieManager.getInstance().setAcceptCookie(true)
+                        webViewCall { CookieManager.getInstance().setAcceptCookie(true) }
                         webViewClient = object : WebViewClient() {
                             // false = load here; true = drop it. Never hand off to another app or site.
                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -334,16 +368,25 @@ private fun LoginDialog(onKey: (String, onFail: () -> Unit) -> Unit, onUsePasteK
 private const val CLAUDE_URL = "https://claude.ai"
 private val CLAUDE_COOKIE_URLS = listOf(CLAUDE_URL, "https://www.claude.ai")
 
-/** Wipes everything the login WebView keeps on disk: cookies (incl. sessionKey), web storage, cache. */
+/**
+ * Wipes everything the login WebView keeps on disk: cookies (incl. sessionKey), web storage, cache.
+ * CookieManager and WebStorage throw while the WebView package is updating, so each step is guarded.
+ */
 private fun clearWebLogin(view: WebView?) {
-    CookieManager.getInstance().apply { removeAllCookies(null); flush() }
-    WebStorage.getInstance().deleteAllData()
-    view?.clearCache(true)
+    webViewCall { CookieManager.getInstance().apply { removeAllCookies(null); flush() } }
+    webViewCall { WebStorage.getInstance().deleteAllData() }
+    webViewCall { view?.clearCache(true) }
 }
 
-private fun readSessionKey(): String? = CookieManager.getInstance().let { cm ->
+// Polled every second, so a failure is not logged here.
+private fun readSessionKey(): String? = runCatching {
+    val cm = CookieManager.getInstance()
     CLAUDE_COOKIE_URLS.firstNotNullOfOrNull { sessionKeyFrom(cm.getCookie(it)) }
-}
+}.getOrNull()
+
+private fun <T> webViewCall(block: () -> T): T? = runCatching(block)
+    .onFailure { PerchLog.w("Claude", "WebView call failed: ${it.javaClass.simpleName}") }
+    .getOrNull()
 
 /** Extracts sessionKey from a "a=1; sessionKey=...; b=2" cookie header string. */
 internal fun sessionKeyFrom(cookies: String?): String? = cookies?.split(';')
@@ -353,18 +396,20 @@ internal fun sessionKeyFrom(cookies: String?): String? = cookies?.split(';')
     ?.takeIf { it.isNotBlank() }
 
 private val LOGIN_LINK_HOSTS = listOf("claude.ai", "anthropic.com")
-private val NAV_HOSTS = LOGIN_LINK_HOSTS + listOf("accounts.google.com", "google.com")
+
+/** Exact hosts, no subdomain wildcard: claude.ai, Anthropic's site (legal links) and Google's sign-in page. */
+private val NAV_HOSTS = setOf("claude.ai", "www.claude.ai", "anthropic.com", "www.anthropic.com", "accounts.google.com")
 
 private fun hostIn(host: String?, hosts: List<String>): Boolean =
     host != null && hosts.any { host == it || host.endsWith(".$it") }
 
 /**
- * Top-level navigation the login WebView may follow: https on claude.ai/anthropic.com, plus Google's
- * sign-in hosts so the "Google doesn't work here" banner can show. Everything else is dropped.
+ * Top-level navigation the login WebView may follow: https on the exact [NAV_HOSTS]. Google's
+ * sign-in host is there so the "Google doesn't work here" banner can show. Everything else is dropped.
  */
 internal fun isAllowedLoginUrl(url: String?): Boolean {
     val uri = runCatching { URI(url?.trim()) }.getOrNull() ?: return false
-    return uri.scheme.equals("https", true) && hostIn(uri.host?.lowercase(), NAV_HOSTS)
+    return uri.scheme.equals("https", true) && uri.host?.lowercase() in NAV_HOSTS
 }
 
 private fun hostOf(url: String?): String? = runCatching { URI(url?.trim()).host?.lowercase() }.getOrNull()
