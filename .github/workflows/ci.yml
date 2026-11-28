@@ -22,6 +22,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '21' }
       - uses: android-actions/setup-android@v3
+        with: { packages: 'platform-tools' } # the default also asks for the removed 'tools' package
       - run: sdkmanager "platforms;android-37.2" "build-tools;37.0.0"
       - uses: gradle/actions/setup-gradle@v4
       - name: Test, lint and an unsigned release (proves R8 and resource shrinking)
@@ -54,6 +55,7 @@ jobs:
         uses: google/osv-scanner-action/osv-scanner-action@v2.7.1
         with:
           scan-args: |-
+            --config=osv-scanner.toml
             --recursive
             ./
 
@@ -69,6 +71,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '21' }
       - uses: android-actions/setup-android@v3
+        with: { packages: 'platform-tools' } # the default also asks for the removed 'tools' package
       - run: sdkmanager "platforms;android-37.2" "build-tools;37.0.0"
       - uses: gradle/actions/setup-gradle@v4
       - name: Decode keystore
