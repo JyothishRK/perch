@@ -134,3 +134,123 @@ T-21 `RingingScreenTest`, T-22 `AlarmEditorSaveTest`, T-23/T-24 `PagerTest` run 
 `androidx.profileinstaller` added to the app. Gate `clean assembleDebug assembleRelease test lint`: **BUILD
 SUCCESSFUL, 197 unit tests**, 0 failures. Benchmark numbers against the qa.md targets still need a run on the
 phone (`./gradlew :baselineprofile:connectedBenchmarkReleaseAndroidTest`).
+
+## Phase 4: independent verification (static)
+
+Done on 2026-11-28 by an agent that wrote none of this code, against `release/prod-readiness` @2a38ae4. No device,
+no adb. Every item below was re-read in the final code, not taken from the notes above.
+
+### Build, tests, lint
+
+`./gradlew --no-build-cache --max-workers=2 clean assembleDebug assembleRelease test lint :baselineprofile:assemble --continue`:
+**BUILD SUCCESSFUL** (2m 37s).
+
+- Unit tests: **197**, 0 failures, 0 errors, 0 skipped (JUnit XML in all 7 modules, `testDebugUnitTest`).
+- Lint: "no new issues (and 8 errors and 1 hint filtered by baseline lint-baseline.xml)". `warningsAsErrors`
+  and `checkDependencies` are on. Compiler: 3 deprecation warnings for the old `Slider` overload only.
+- `:baselineprofile:assemble` builds `benchmarkRelease` and `nonMinifiedRelease` APKs. No benchmark numbers
+  (needs the phone).
+- `-Pperch.requireSigning=true :app:assembleRelease` fails at `:app:preReleaseBuild` with "Release signing is
+  missing: PERCH_STORE_PASSWORD, PERCH_KEY_ALIAS, PERCH_KEY_PASSWORD, a keystore at ~/.android-keys/perch-upload.jks".
+  That is the clear failure we want. A dry run (`-m`) does not trip it, because the check is a `doFirst`.
+
+### Scanners
+
+- **gitleaks 8.30.1** `detect --source . --log-opts=--all`: 157 commits, ~2.3 MB, **no leaks found**.
+- **OSV: not run.** osv-scanner isn't installed, and free disk was 0.9–1.3 GB, under the 1.5 GB bar for
+  `brew install`. CI (`.github/workflows/ci.yml`) runs it. Run it there, or locally once space is freed.
+
+### Release APK (`app-release-unsigned.apk`, 4,669,532 bytes)
+
+- `apksigner verify --print-certs`: "DOES NOT VERIFY / Missing META-INF/MANIFEST.MF". It is unsigned as
+  designed, so it carries no debug cert. It can't be installed until the upload key exists.
+- `aapt2 dump badging`: `versionCode='30000' versionName='3.0.0-dev'`, targetSdk 37, no `debuggable` line
+  (so false).
+- `aapt2 dump permissions`: INTERNET, POST_NOTIFICATIONS, USE_EXACT_ALARM, SCHEDULE_EXACT_ALARM (max 32),
+  USE_FULL_SCREEN_INTENT, RECEIVE_BOOT_COMPLETED, READ_MEDIA_IMAGES, READ_EXTERNAL_STORAGE (max 32), WAKE_LOCK,
+  VIBRATE, REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, FOREGROUND_SERVICE, FOREGROUND_SERVICE_SYSTEM_EXEMPTED and the
+  androidx DYNAMIC_RECEIVER_NOT_EXPORTED one. That is as expected for sideload (PL1/PL2 are N/A).
+- Exported components in the merged manifest: MainActivity, SystemEventsReceiver, the notification listener
+  (BIND_NOTIFICATION_LISTENER_SERVICE), the GMS revocation service (its own permission) and ProfileInstallReceiver
+  (DUMP). There are no unexpected ones.
+- `mapping.txt` exists (47 MB).
+
+### Per item, against the final code
+
+| ID | State | Evidence |
+|---|---|---|
+| M1 | Fixed | `app/build.gradle.kts:24-35,49-62`: signing comes only from the upload keystore; no debug fallback; a missing config fails `preReleaseBuild` |
+| M2 | Fixed | `ClaudeApi.kt:73-77` turns redirects off; `:30-32,44` fix the base at `https://claude.ai` (path segments only). This is the only place the cookie is sent. The WebView reads it only for claude.ai (`ClaudeSettingsSection.kt:369,383-395`) |
+| M3 | Fixed | `RingService.kt:133-137`: auto-stop is armed before `startForeground`. `:154-158`: `stopSelf()` if the retry fails. `:148`: the fallback releases the wakelock |
+| M4 | Fixed | `GooglePhotosRepository.kt:283-296`: each `finally` step runs in its own `runCatching` under NonCancellable. `:353-372`: ENOSPC is mapped to STORAGE_FULL |
+| M5 | Fixed | Corruption handlers on all three DataStores (`ClaudeRepository.kt:43-45`, `SettingsRepository.kt:41-43`, `SecretStore.kt:43-46`). Claude scope handler at `ClaudeRepository.kt:66-68` |
+| M6 | Fixed | `app/build.gradle.kts:13-20`: 30000 / 3.0.0-dev locally, from the tag in CI |
+| M7 | Partial | Fixed: RingService, Claude, ClockTicker, PerchApp and TimerViewModel (`:39`) handlers; WebView calls guarded (`ClaudeSettingsSection.kt:375-388`, `ClaudeViewModel.kt:51-53`); permission checks on IO (`TimerPage.kt:128`, `SettingsScreen.kt:430`, `Onboarding.kt:234-241`, `AlarmEditor.kt:242`). Still open: the `GooglePhotosRepository` scope has no handler (`:81`; today every launched body catches); main-thread prefs reads in constructors (`NowPlayingViewModel.kt:76,82`, `GooglePhotosRepository.kt:93,96`); `hasNotificationAccess` in a resume effect on main (`SettingsScreen.kt:260`); and see B1 below |
+| M8 | Fixed | Dedupe: `AlarmScheduler.kt:159-167` with `Time.kt:90-91`. Snooze write before arm, armed even if the write fails: `AlarmScheduler.kt:34-38,196`. Saved ring in DE prefs and "Missed alarm": `RingService.kt:297-312`, `AlarmScheduler.kt:153-156`, `Receivers.kt:22` |
+| M9 | Fixed | Logcat only when debuggable (`PerchApp.kt:19-20`, `PerchLog.kt:59`). URI paths are redacted in the DE file (`PerchLog.kt:79,84`). v2 blobs carry slot-name AAD (`SecretStore.kt:72-89`). The clear-on-failure rule has a residual hole, see B2 |
+| M10 | Fixed | Exact WebView hosts (`ClaudeSettingsSection.kt:401-412`). Bearer token only to https `*.googleusercontent.com` (`GooglePhotosIndex.kt:107-110`, `GooglePhotosRepository.kt:346`). pickerUri only `https://photos.google.com` (`GooglePhotosIndex.kt:113-116`, `GooglePhotosRepository.kt:449`). A pasted login link may still be any claude.ai/anthropic.com subdomain (`:398,432`), which is Anthropic-owned, so acceptable |
+| M11 | Partial | "About & privacy" (`SettingsScreen.kt:370`) and the Limited Use line (`PhotoSettingsSection.kt:172-175`) are in. Still open (owner): the D6 URL, the hosted policy, and the OAuth consent screen in Production |
+| M12 | Fixed | `LICENSE` (MIT), `app/src/main/assets/licenses/OFL.txt` and `THIRD_PARTY_NOTICES.txt`; tone provenance at `THIRD_PARTY_NOTICES.txt:22` |
+| M13 | Fixed | `RingingActivity.kt:80-121`: the column scrolls, the buttons are pinned and share the width. `ClockPage.kt:133`: `clearAndSetSemantics` gives one `spokenTime` label |
+| D3 | Fixed, with a caveat | The download encrypts as it streams; no plaintext `.part` (`GooglePhotosRepository.kt:352-369`). The in-place migration is crash-safe (.part, fsync, rename; `:130-135`; stale .part removed at `:110`). The Coil fetcher decrypts as a stream (`PhotoImages.kt:38-45`). I checked Coil 3.6.3 bytecode: nothing in coil-core calls `ImageSource.file()`, so no plaintext temp file, and DISK-source results skip the disk cache. Caveat: B3 |
+| D5 | Fixed | `ExitLog.kt` runs from `PerchApp.kt:21-22` on IO with a handler |
+| Should, security | Mostly fixed | Fixed: `xsessionKey=` (`ClaudeApi.kt:98-108`); clipboard cleared after the key paste (`ClaudeSettingsSection.kt:150`); password keyboard with no autocorrect on the key and link fields (`:204,273`); old SAF grant released (`PhotoViewModel.kt:58`); WebView wiped on open, close and capture (`:235-242,358`). Open: S8, `SystemEventsReceiver` still doesn't check the action (`Receivers.kt:49-58`); S6, no wipe of the WebView cookie store at startup; the magic link isn't cleared from the clipboard; N9, a second ring can release the new ring's wakelock (`RingService.kt:129,164-169`); N13, `setLastPage` runs unguarded in a LaunchedEffect (`Shell.kt:176`, `SettingsRepository.kt:80-82`) |
+| UX1 | Fixed (code) | `Onboarding.kt:91`, checklist `:225-250`, re-opened from `SettingsScreen.kt:134` |
+| UX2 | Fixed (code) | `GestureHint` (`Onboarding.kt:95`), gated by `ShellLogic.kt:96` |
+| UX3 | Fixed (code) | `EditorScaffold` hides the system bars and pads for `safeDrawing` (`AlarmEditor.kt:89-110`), used by the alarm editor (`:145`) and Custom timer (`:272`) |
+| UX4 | Fixed (code) | Undo for a removed photo (`PhotoFramePage.kt:151`, `UndoWindow.kt`). Pill/gear clearance needs a look on the phone |
+| UX5 | Fixed (code) | Plain error copy (`GooglePhotosRepository.kt:415-420`, LOW_SPACE / STORAGE_FULL messages). Exception class names only go to the log (`ClaudeSettingsSection.kt:388`) |
+| UX6 | Fixed (code) | Test sound (`AlarmEditor.kt:233-248`, `SoundPreview.kt:20-39`); silent-alarm warning (`AlarmEditor.kt:241-252`, `SoundPreview.kt:43`) |
+| UX7 | Fixed (code) | Display, Alarms & reliability, ..., About & privacy groups (`SettingsScreen.kt:126,133,370`); 12/24 h at `:209-212` |
+
+Checked and found sound on the regression hunt:
+- **Dedupe.** A real fire always has `nextAt <= now`. AlarmManager is never early, and `nextOccurrence` is
+  strictly after now (`Time.kt:19`), so only an already-advanced row is skipped. The one hole: a wall-clock step
+  of more than 60 s backwards between delivery and `onAlarmFired` skips the ring. The TIME_SET reschedule then
+  re-arms it for the same time, so it rings at the "new" 7:00.
+- **Snooze.** `onSnoozeFired` isn't gated on `snoozeUntil`. `recordThenArm` arms even when the write fails or
+  the call is cancelled.
+- **The fire path.** A DB failure in the receiver rings anyway (`Receivers.kt:33-37`). `reportLostRing` and
+  `notifyMissed` catch everything. `takeLostRing` never reports a ring that is live in this process (`RingService.kt:310`).
+- **SecretStore migration.** Legacy blobs were `android.util.Base64.NO_WRAP` (commit 2785a27), which the
+  MIME decoder reads. ':' can't occur in Base64, so v1 and v2 can't be confused. `migrate` replaces only the blob it
+  read, and a failed migration keeps the legacy blob.
+- **The Claude cookie.** No path sends it to a non-claude.ai host.
+
+### Bugs found
+
+| # | Severity | Where | Problem | Fix |
+|---|---|---|---|---|
+| B1 | **Medium** (can kill an alarm on a near-full disk) | `core/.../log/PerchLog.kt:66-69` (also `:32-33` and `:53`) | `io.execute { target.appendText(...) }` has no try/catch. On a full disk (ENOSPC), the IOException escapes a raw executor thread. Android's default handler then kills the process, for any log line. The ring path logs (`AlarmScheduler.kt:236` on every re-arm, `Receivers.kt:35,41`), so a fire can kill Perch after the alarm was already consumed. The disk-full handling in Photos also logs (`GooglePhotosRepository.kt:293`), and that log crashes the app. This was N10 in audit/reliability.md, never fixed; it blocks the "near-full disk" device scenario. | Wrap each runnable body in `runCatching { ... }` (append and trim, init's `readLines`, clear's `delete`). Add a JVM test that points the log at a read-only or missing directory and checks that no exception escapes. |
+| B2 | Low (needless sign-out) | `core/.../secret/SecretStore.kt:57-58` | `InvalidKeyException` and `UnrecoverableKeyException` count as permanent, so the Claude key is deleted. Android Keystore reports many non-permanent `cipher.init` failures as a generic `InvalidKeyException("Keystore operation failed")`. A transient Keystore error therefore still wipes a valid key (A14 is only partly closed). The AAD change itself loses no legacy secret. | Delete only on `AEADBadTagException`, `KeyPermanentlyInvalidatedException` and a malformed blob. For a generic `InvalidKeyException` or `UnrecoverableKeyException`, keep the blob, unless `KeyStore.containsAlias(ALIAS)` is false or the failure repeats in a later process. |
+| B3 | Low–Medium (photo data loss, recoverable by re-import) | `feature-photos/.../PhotoCrypto.kt:160-162`, `GooglePhotosRepository.kt:139-142` | `isKeyLost` treats any `InvalidKeyException` in the cause chain as a lost key. `secureCopies` then runs `dir.deleteRecursively()` and deletes the Keystore key. One transient Keystore failure at startup wipes every downloaded photo. That includes plaintext copies from before the encryption, which would have been readable without the key. | Decide "key lost" only from the key-check file: an `AEADBadTagException` decrypting `KEY_CHECK`, or a missing alias. Treat other Keystore exceptions as transient: log them and retry next start. Never delete files that aren't encrypted yet. |
+| B4 | Low | `Shell.kt:176` | `settings.setLastPage(it)` runs unguarded in a LaunchedEffect. A DataStore write failure (disk full) crashes on a page swipe (N13). | `runCatching` it and log. |
+
+N9 (wakelock on a second ring) and S8 (unchecked receiver action) remain as known Low items.
+
+### Left for the device pass (and the owner)
+
+- The owner creates the upload keystore. Then: a signed `assembleRelease`, `apksigner verify --print-certs`
+  (must show the upload cert), the GCP SHA-1 registration, and the reminder that the first release-signed install
+  forces an uninstall (it wipes alarms, the Claude key and imported photos).
+- The device matrix (audit/reliability.md §3) and the 40-step script (audit/qa.md) on the RMX3381 plus a Pixel
+  with Android 15 or 16. In particular: Doze, reboot without unlock, force-stop/swipe-away mid-ring ("Missed
+  alarm" notice), volume 0 / DND, FSI denied, the v2 to 3.0.0 upgrade (photo migration: count before and after),
+  a near-full disk (expect B1 to crash until it is fixed), and a corrupt settings file.
+- The Macrobenchmark numbers (`:baselineprofile:connectedBenchmarkReleaseAndroidTest`) against the qa.md targets.
+  UX after-screenshots, 1.3x font, and the fresh-install onboarding walk.
+- The OSV scan (CI or local). The privacy policy at the D6 URL, and the OAuth consent screen in Production (until
+  then, Google Photos works only for listed test users, with 7-day tokens).
+
+### Verdict: GitHub sideload
+
+**NO-GO today, close.** The code is release-quality apart from B1. Blocking:
+1. **B1** (the PerchLog crash on a full disk, on the alarm path). It is a one-line fix plus a test. B2–B4 should
+   go in the same pass, but none of them blocks on its own.
+2. There is no signing key, so no installable release APK exists yet (owner).
+3. The device sign-off hasn't been run (alarm non-negotiables, the upgrade/migration from v2).
+4. For anyone except the owner: the privacy policy plus a Production OAuth consent screen, or the Google Photos
+   import doesn't work for them.
+
+Once 1–3 are done, it is GO for the owner's own install and a small GitHub release. Item 4 gates wider
+distribution of the Photos feature only.
