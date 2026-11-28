@@ -18,9 +18,7 @@ import com.perch.core.log.PerchLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
-import java.security.InvalidKeyException
 import java.security.KeyStore
-import java.security.UnrecoverableKeyException
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -53,9 +51,9 @@ private val Context.secretDataStore by preferencesDataStore(
 internal fun isPermanentDecryptFailure(t: Throwable): Boolean =
     t is AEADBadTagException || // wrong key or tampered data
         t is IllegalArgumentException || // bad Base64 or a blob shorter than the IV
-        t is KeyPermanentlyInvalidatedException ||
-        t is InvalidKeyException || // many Keystore builds report a dead key this way
-        t is UnrecoverableKeyException
+        t is KeyPermanentlyInvalidatedException
+// Not InvalidKeyException / UnrecoverableKeyException: Keystore also reports transient failures that
+// way, and clearing would sign the user out. A truly dead key keeps failing until the user re-pastes.
 
 private const val TRANSFORMATION = "AES/GCM/NoPadding"
 private const val IV_LEN = 12
