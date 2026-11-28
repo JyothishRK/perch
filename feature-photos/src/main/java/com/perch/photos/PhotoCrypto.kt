@@ -1,6 +1,7 @@
 package com.perch.photos
 
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import java.io.DataInputStream
 import java.io.File
@@ -9,9 +10,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
-import java.security.InvalidKeyException
 import java.security.KeyStore
-import java.security.UnrecoverableKeyException
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -154,11 +153,12 @@ internal fun encryptFile(src: InputStream, dst: File, key: SecretKey) {
 }
 
 /**
- * The key can never read these copies again: wrong or deleted key, or Android invalidated it
- * (KeyPermanentlyInvalidatedException is an InvalidKeyException). Anything else is treated as transient.
+ * The key can never read these copies again: a different key (AEAD tag mismatch) or Android invalidated it.
+ * A plain InvalidKeyException / UnrecoverableKeyException is not enough: Keystore also throws those for
+ * transient failures, and treating one as "lost" would delete every downloaded photo.
  */
 internal fun isKeyLost(t: Throwable): Boolean = generateSequence(t) { it.cause }.take(8).any {
-    it is AEADBadTagException || it is InvalidKeyException || it is UnrecoverableKeyException
+    it is AEADBadTagException || it is KeyPermanentlyInvalidatedException
 }
 
 /** The non-exportable Android Keystore key for the Google Photos copies. Keystore calls block: never on main. */

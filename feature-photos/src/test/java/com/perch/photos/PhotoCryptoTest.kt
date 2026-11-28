@@ -65,6 +65,7 @@ class PhotoCryptoTest {
             assertTrue(isKeyLost(e))
         }
         assertFalse(isKeyLost(IOException("No space left on device")))
+        assertFalse(isKeyLost(IOException(java.security.InvalidKeyException("keystore busy"))))
     }
 
     @Test fun encryptsAFileAndTellsItFromPlaintext() {
