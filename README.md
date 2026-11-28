@@ -11,11 +11,11 @@
 </h4>
 
 <p align="center">
-  <a href="https://github.com/JyothishRK/perch/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/JyothishRK/perch?color=7FADF2&labelColor=1C1C1E"></a>
-  <a href="https://github.com/JyothishRK/perch/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/JyothishRK/perch/ci.yml?branch=main&labelColor=1C1C1E"></a>
+  <a href="https://github.com/JyothishRK/perch/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/JyothishRK/perch?color=7FADF2&labelColor=1C1C1E&cacheSeconds=3600"></a>
+  <a href="https://github.com/JyothishRK/perch/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/JyothishRK/perch/ci.yml?branch=main&labelColor=1C1C1E&cacheSeconds=3600"></a>
   <img alt="Android 10+" src="https://img.shields.io/badge/Android-10%2B-7FADF2?labelColor=1C1C1E&logo=android&logoColor=white">
   <img alt="Kotlin and Jetpack Compose" src="https://img.shields.io/badge/Kotlin-Compose-7FADF2?labelColor=1C1C1E&logo=kotlin&logoColor=white">
-  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/github/license/JyothishRK/perch?color=FF9F0A&labelColor=1C1C1E"></a>
+  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/github/license/JyothishRK/perch?color=FF9F0A&labelColor=1C1C1E&cacheSeconds=3600"></a>
 </p>
 
 Perch turns a spare phone on a stand into a desk display: a big clock, focus timers and alarms, what's playing,
@@ -81,5 +81,6 @@ run the tests and send a change.
 
 ## Licence
 
-Perch is [MIT licensed](LICENSE). The Oswald and Inter fonts are bundled under the SIL Open Font License.
+Perch is [MIT licensed](LICENSE). The Oswald and Inter fonts are bundled under the SIL Open Font License, and third-party
+components keep their own licences (see [`app/src/main/assets/licenses/`](app/src/main/assets/licenses/)).
 Perch is not affiliated with Apple, Google or Anthropic.
