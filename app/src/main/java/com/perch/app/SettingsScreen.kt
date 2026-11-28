@@ -99,13 +99,19 @@ fun SettingsScreen(scrollToReliability: Boolean = false, onOpenSetup: () -> Unit
     BackHandler(onBack = onClose)
     val vm: SettingsViewModel = hiltViewModel()
     val state by vm.state.collectAsStateWithLifecycle()
+    var showLicences by rememberSaveable { mutableStateOf(false) }
+    val scroll = rememberScrollState() // kept while the licences replace the list
 
     PageScaffold(showCornerClock = false) {
+        if (showLicences) {
+            LicencesSheet(onClose = { showLicences = false })
+            return@PageScaffold
+        }
         // Centred and capped so lines stay readable on tablets.
         Column(
             Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 .wrapContentWidth(Alignment.CenterHorizontally)
                 .widthIn(max = 760.dp)
                 .padding(horizontal = 24.dp, vertical = 16.dp),
@@ -135,8 +141,9 @@ fun SettingsScreen(scrollToReliability: Boolean = false, onOpenSetup: () -> Unit
             SettingsSection("Photos") { PhotoSettingsSection() }
             SettingsSection("Claude") { ClaudeSettingsSection() }
             LogsSection()
-            AboutSection()
+            AboutSection(onShowLicences = { showLicences = true })
         }
+
     }
 }
 
@@ -350,7 +357,7 @@ private fun TimeDialog(
 private const val PRIVACY_POLICY_URL = ""
 
 @Composable
-private fun AboutSection() {
+private fun AboutSection(onShowLicences: () -> Unit) {
     val context = LocalContext.current
     val version by produceState("…") {
         value = withContext(Dispatchers.IO) {
@@ -360,11 +367,9 @@ private fun AboutSection() {
             }.getOrNull() ?: "?"
         }
     }
-    var showLicences by rememberSaveable { mutableStateOf(false) }
-
     SettingsSection("About & privacy") {
         SettingRow("Version", version, onClick = null)
-        SettingRow("Open-source licences", "View", onClick = { showLicences = true })
+        SettingRow("Open-source licences", "View", onClick = onShowLicences)
         if (PRIVACY_POLICY_URL.isNotBlank()) SettingRow("Privacy policy", "Open") {
             startFirst(context, Intent(Intent.ACTION_VIEW, PRIVACY_POLICY_URL.toUri()))
         }
@@ -374,11 +379,13 @@ private fun AboutSection() {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
-    if (showLicences) LicencesDialog(onDismiss = { showLicences = false })
+
 }
 
+/** UX11: full-width, over Settings (not a narrow dialog): the notices, then the OFL text in full. */
 @Composable
-private fun LicencesDialog(onDismiss: () -> Unit) {
+private fun LicencesSheet(onClose: () -> Unit) {
+    BackHandler(onBack = onClose)
     val context = LocalContext.current
     val text by produceState("…") {
         value = withContext(Dispatchers.IO) {
@@ -388,19 +395,21 @@ private fun LicencesDialog(onDismiss: () -> Unit) {
             }
         }
     }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Open-source licences") },
-        text = {
-            Text(
-                text,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
-            )
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-    )
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(horizontal = 24.dp, vertical = 16.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onClose) { Text("← Back") }
+            Spacer(Modifier.width(12.dp))
+            Text("Open-source licences", style = MaterialTheme.typography.headlineMedium)
+        }
+        Text(
+            text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(top = 8.dp),
+        )
+    }
 }
+
 
 private val LICENCE_FILES = listOf("THIRD_PARTY_NOTICES.txt", "OFL.txt")
 
