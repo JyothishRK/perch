@@ -254,3 +254,18 @@ N9 (wakelock on a second ring) and S8 (unchecked receiver action) remain as know
 
 Once 1–3 are done, it is GO for the owner's own install and a small GitHub release. Item 4 gates wider
 distribution of the Photos feature only.
+
+### Fixes after the static verification (2026-11-28)
+
+- B1 fixed (a8b6e2a): every PerchLog disk write runs in `runCatching`; `PerchLogSafetyTest` fails without the fix.
+- B2 fixed (4a521e4): SecretStore clears only on AEADBadTag / KeyPermanentlyInvalidated / malformed blob.
+- B3 fixed (41794ce): the photo key counts as lost only on AEADBadTag or KeyPermanentlyInvalidated.
+- B4 fixed (b7e7b1b): a failed last-page write is logged, not thrown.
+- M7 photos scope handler added (a209655); M7 is now Fixed apart from a few small main-thread pref reads.
+- Gate `clean assembleDebug assembleRelease test lint`: BUILD SUCCESSFUL, **198 unit tests**, 0 failures.
+- Still open, low: S8 receiver action check, S6 WebView cookie wipe at start, clipboard clear for the
+  pasted magic link, N9 wakelock hand-off between two rings.
+
+Remaining before GO (GitHub sideload): the owner's upload keystore, the first release-signed install
+(forces an uninstall), and the device pass on it (fresh-install walk, reliability matrix, 40-step script,
+benchmarks). Privacy policy + Production consent screen are needed only for other people's Google Photos.
