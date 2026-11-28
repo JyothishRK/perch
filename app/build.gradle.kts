@@ -3,6 +3,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+    alias(libs.plugins.androidx.baselineprofile)
 }
 
 // Env first (CI), then Gradle properties (~/.gradle/gradle.properties locally). Never committed.
@@ -62,6 +63,7 @@ android {
         }
     }
     buildFeatures { compose = true }
+    testOptions.unitTests.isIncludeAndroidResources = true // Robolectric Compose tests (T-23, T-24)
     lint {
         // One :app:lint covers every module. Existing warnings are frozen in the baseline; new ones fail.
         checkDependencies = true
@@ -84,6 +86,8 @@ dependencies {
     implementation(project(":feature-photos"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.splashscreen) // UX14
+    implementation(libs.androidx.profileinstaller) // installs the baseline profile on first run
+    "baselineProfile"(project(":baselineprofile"))
 
     implementation(libs.hilt.android) // Hilt plugin requires a direct dependency
     ksp(libs.hilt.compiler)
@@ -91,6 +95,10 @@ dependencies {
 
     androidTestImplementation(platform(libs.compose.bom))
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
     androidTestImplementation(libs.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.test.ext.junit)
     debugImplementation(libs.compose.ui.test.manifest)
