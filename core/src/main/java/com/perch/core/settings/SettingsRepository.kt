@@ -26,6 +26,9 @@ enum class PhotoSource { LOCAL_FOLDER, AMBIENT }
 /** When the app keeps the screen awake while it is in front. */
 enum class KeepScreenOn { ALWAYS, WHEN_CHARGING }
 
+/** UX7: how clock times are written. SYSTEM follows the phone's 12/24 h setting. */
+enum class TimeFormatPref { SYSTEM, H12, H24 }
+
 // A corrupt file would otherwise throw on every read and crash-loop the app: start from defaults instead.
 private val Context.settingsDataStore by preferencesDataStore(
     "settings",
@@ -52,6 +55,7 @@ class SettingsRepository internal constructor(private val store: DataStore<Prefe
         val claudePlanName = stringPreferencesKey("claude_plan_name")
         val keepScreenOn = stringPreferencesKey("keep_screen_on")
         val nightBrightness = floatPreferencesKey("night_brightness")
+        val timeFormat = stringPreferencesKey("time_format")
     }
 
     private fun <T> read(f: (Preferences) -> T): Flow<T> =
@@ -111,7 +115,12 @@ class SettingsRepository internal constructor(private val store: DataStore<Prefe
         read { p -> KeepScreenOn.entries.firstOrNull { it.name == p[K.keepScreenOn] } ?: KeepScreenOn.WHEN_CHARGING }
     suspend fun setKeepScreenOn(value: KeepScreenOn) = write(K.keepScreenOn, value.name)
 
+    val timeFormat: Flow<TimeFormatPref> =
+        read { p -> TimeFormatPref.entries.firstOrNull { it.name == p[K.timeFormat] } ?: TimeFormatPref.SYSTEM }
+    suspend fun setTimeFormat(value: TimeFormatPref) = write(K.timeFormat, value.name)
+
     companion object {
+
         val PHOTO_INTERVAL_RANGE = 10..600
         const val DEFAULT_NIGHT_BRIGHTNESS = 0.05f
         val NIGHT_BRIGHTNESS_RANGE = 0.01f..0.3f

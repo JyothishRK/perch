@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -68,6 +67,11 @@ import com.perch.app.settings.SettingsViewModel
 import com.perch.claude.ClaudeSettingsSection
 import com.perch.core.log.PerchLog
 import com.perch.core.settings.KeepScreenOn
+import com.perch.core.settings.TimeFormatPref
+import com.perch.media.NOTIFICATION_ACCESS_DISCLOSURE
+import com.perch.media.hasNotificationAccess
+import com.perch.media.openNotificationAccessSettings
+
 import com.perch.core.settings.SettingsRepository
 import com.perch.core.time.rememberIs24Hour
 import com.perch.core.time.rememberTimeFormatter
@@ -110,14 +114,21 @@ fun SettingsScreen(scrollToReliability: Boolean = false, onClose: () -> Unit) {
                 Text("Settings", style = MaterialTheme.typography.headlineMedium)
             }
 
-            SettingsSection("Claude") { ClaudeSettingsSection() }
-            SettingsSection("Photos") { PhotoSettingsSection() }
-            AlarmSoundSection(state.alarmSoundUri, onChange = vm::setAlarmSoundUri)
-            ScreenSection(state.keepScreenOn, vm::setKeepScreenOn)
-            NightDimSection(state, vm)
+            // UX7: everyday settings first, accounts and diagnostics last.
+            SettingsSection("Display") {
+                NightDimRows(state, vm)
+                KeepScreenOnRow(state.keepScreenOn, vm::setKeepScreenOn)
+                SettingRow("Clock format", timeFormatLabel(state.timeFormat)) { vm.setTimeFormat(nextTimeFormat(state.timeFormat)) }
+            }
             val reliability = remember { BringIntoViewRequester() }
-            Box(Modifier.bringIntoViewRequester(reliability)) { ReliabilitySection() }
+            SettingsSection("Alarms & reliability", Modifier.bringIntoViewRequester(reliability)) {
+                AlarmSoundRow(state.alarmSoundUri, onChange = vm::setAlarmSoundUri)
+                ReliabilityRows()
+            }
             LaunchedEffect(scrollToReliability) { if (scrollToReliability) reliability.bringIntoView() }
+            SettingsSection("Music") { MusicRows() }
+            SettingsSection("Photos") { PhotoSettingsSection() }
+            SettingsSection("Claude") { ClaudeSettingsSection() }
             LogsSection()
             AboutSection()
         }
@@ -125,18 +136,34 @@ fun SettingsScreen(scrollToReliability: Boolean = false, onClose: () -> Unit) {
 }
 
 @Composable
-private fun SettingsSection(title: String, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+private fun SettingsSection(title: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Column(modifier.fillMaxWidth().padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
         content()
     }
 }
+
+/** A sub-heading inside a section. */
+@Composable
+private fun SubHeading(text: String) {
+    Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+}
+
+private fun timeFormatLabel(f: TimeFormatPref) = when (f) {
+    TimeFormatPref.SYSTEM -> "System"
+    TimeFormatPref.H12 -> "12-hour"
+    TimeFormatPref.H24 -> "24-hour"
+}
+
+/** Tapping the row steps System, 12-hour, 24-hour, like the other one-row choices here. */
+internal fun nextTimeFormat(f: TimeFormatPref) = TimeFormatPref.entries[(f.ordinal + 1) % TimeFormatPref.entries.size]
 
 @Composable
 private fun SettingRow(label: String, value: String, enabled: Boolean = true, onClick: (() -> Unit)?) {
     Row(
         Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)
             .padding(vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -152,7 +179,7 @@ private fun SettingRow(label: String, value: String, enabled: Boolean = true, on
 }
 
 @Composable
-private fun AlarmSoundSection(uri: String?, onChange: (String?) -> Unit) {
+private fun AlarmSoundRow(uri: String?, onChange: (String?) -> Unit) {
     val context = LocalContext.current
     val title by produceState("…", uri) {
         value = withContext(Dispatchers.IO) { alarmSoundTitle(context, uri, "Phone default") }
@@ -163,27 +190,46 @@ private fun AlarmSoundSection(uri: String?, onChange: (String?) -> Unit) {
 }
 
 @Composable
-private fun ScreenSection(mode: KeepScreenOn, onChange: (KeepScreenOn) -> Unit) {
-    SettingsSection("Screen") {
-        SettingRow(
-            "Keep screen on",
-            if (mode == KeepScreenOn.ALWAYS) "Always" else "Only while charging",
-        ) { onChange(if (mode == KeepScreenOn.ALWAYS) KeepScreenOn.WHEN_CHARGING else KeepScreenOn.ALWAYS) }
+private fun KeepScreenOnRow(mode: KeepScreenOn, onChange: (KeepScreenOn) -> Unit) {
+    SettingRow(
+        "Keep screen on",
+        if (mode == KeepScreenOn.ALWAYS) "Always" else "Only while charging",
+    ) { onChange(if (mode == KeepScreenOn.ALWAYS) KeepScreenOn.WHEN_CHARGING else KeepScreenOn.ALWAYS) }
+}
+
+/** Notification access for the Music page, with the PL3 disclosure before the system screen. */
+@Composable
+private fun MusicRows() {
+    val context = LocalContext.current
+    var granted by remember { mutableStateOf<Boolean?>(null) }
+    LifecycleResumeEffect(Unit) {
+        granted = hasNotificationAccess(context)
+        onPauseOrDispose {}
     }
+    var disclose by rememberSaveable { mutableStateOf(false) }
+    val ok = granted ?: return
+    StatusRow("Notification access (shows what's playing)", ok, if (ok) "On" else "Allow") { disclose = true }
+    if (disclose) AlertDialog(
+        onDismissRequest = { disclose = false },
+        title = { Text("Notification access") },
+        text = { Text(NOTIFICATION_ACCESS_DISCLOSURE) },
+        confirmButton = { TextButton({ disclose = false; openNotificationAccessSettings(context) }) { Text("Continue") } },
+        dismissButton = { TextButton({ disclose = false }) { Text("Not now") } },
+    )
 }
 
 private enum class NightEdit { START, END }
 
 @Composable
-private fun NightDimSection(state: SettingsState, vm: SettingsViewModel) {
+private fun NightDimRows(state: SettingsState, vm: SettingsViewModel) {
     var editing by remember { mutableStateOf<NightEdit?>(null) }
     val is24 = rememberIs24Hour()
     val fmt = rememberTimeFormatter(amPm = true)
 
-    SettingsSection("Night dimming") {
+    run {
         // The whole row is one switch for touch and TalkBack ("Dim at night, switch, on").
         Row(
-            Modifier.fillMaxWidth()
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .toggleable(value = state.nightDimEnabled, role = Role.Switch, onValueChange = vm::setNightDimEnabled)
                 .padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -316,7 +362,7 @@ private val LICENCE_FILES = listOf("THIRD_PARTY_NOTICES.txt", "OFL.txt")
  * Android can't report a maker's auto-launch switch (realme, Xiaomi...), so the user confirms that one.
  */
 @Composable
-private fun ReliabilitySection() {
+private fun ReliabilityRows() {
     val context = LocalContext.current
     val maker = Build.MANUFACTURER
     val screens = remember(maker) { reliabilityScreens(maker) }
@@ -340,7 +386,8 @@ private fun ReliabilitySection() {
     val (missing, oemConfirmed) = checks ?: return // first resume reloads within a frame or two
     val allSet = missing.isEmpty() && (!oem || oemConfirmed)
 
-    SettingsSection("Keep alarms reliable") {
+    run {
+        SubHeading("Keep alarms reliable")
         Text(
             if (allSet) "All set. Alarms should ring on time, even after a restart." else "Perch needs these to ring on time, even after a restart:",
             style = MaterialTheme.typography.bodyLarge,

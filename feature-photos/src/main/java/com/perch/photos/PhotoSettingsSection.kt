@@ -81,7 +81,6 @@ fun PhotoSettingsSection(vm: PhotoSettingsViewModel = hiltViewModel()) {
     val shownSec = sliding?.toInt() ?: interval
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Photo frame", style = MaterialTheme.typography.titleMedium)
 
         Column(Modifier.selectableGroup()) {
             SourceRow("Local folder", source == PhotoSource.LOCAL_FOLDER) { vm.setSource(PhotoSource.LOCAL_FOLDER) }

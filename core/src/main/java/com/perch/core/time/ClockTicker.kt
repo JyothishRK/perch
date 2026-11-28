@@ -22,6 +22,11 @@ import java.time.temporal.ChronoUnit
 import java.util.TimeZone
 import javax.inject.Inject
 import javax.inject.Singleton
+import com.perch.core.settings.SettingsRepository
+import com.perch.core.settings.TimeFormatPref
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+
 
 /**
  * Current wall-clock time truncated to the minute. Emits on each minute boundary, immediately on
@@ -29,12 +34,21 @@ import javax.inject.Singleton
  * Lives for the whole process.
  */
 @Singleton
-class ClockTicker @Inject constructor(@ApplicationContext private val context: Context) {
+class ClockTicker internal constructor(private val context: Context, timeFormat: Flow<TimeFormatPref>) {
+    @Inject constructor(@ApplicationContext context: Context, settings: SettingsRepository) : this(context, settings.timeFormat)
+
+    /** Always follows the phone's 12/24 h setting (tests). */
+    constructor(context: Context) : this(context, flowOf(TimeFormatPref.SYSTEM))
+
     private val _now = MutableStateFlow(currentMinute())
     val now: StateFlow<ZonedDateTime> = _now.asStateFlow()
 
-    private val _is24Hour = MutableStateFlow(DateFormat.is24HourFormat(context))
-    /** The phone's 12/24 h setting. Changing it sends ACTION_TIME_CHANGED, so this follows it live. */
+    @Volatile private var format = TimeFormatPref.SYSTEM
+    private val _is24Hour = MutableStateFlow(resolveIs24Hour(format, DateFormat.is24HourFormat(context)))
+    /**
+     * UX7: Perch's own 12/24 h choice, or the phone's when it is "System". The phone's setting sends
+     * ACTION_TIME_CHANGED, so this follows it live.
+     */
     val is24Hour: StateFlow<Boolean> = _is24Hour.asStateFlow()
 
     init {
@@ -59,7 +73,14 @@ class ClockTicker @Inject constructor(@ApplicationContext private val context: C
         // TIME_TICK can lag a few seconds; this loop lands on the boundary itself.
         // TIME_TICK and refresh() keep the clock right even if this loop dies; log instead of crashing.
         val onError = CoroutineExceptionHandler { _, t -> PerchLog.e("ClockTicker", "minute loop failed", t) }
-        CoroutineScope(SupervisorJob() + Dispatchers.Default + onError).launch {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + onError)
+        scope.launch {
+            timeFormat.collect {
+                format = it
+                _is24Hour.value = resolveIs24Hour(it, DateFormat.is24HourFormat(context))
+            }
+        }
+        scope.launch {
             while (true) {
                 val now = ZonedDateTime.now()
                 val next = now.truncatedTo(ChronoUnit.MINUTES).plusMinutes(1)
@@ -72,7 +93,7 @@ class ClockTicker @Inject constructor(@ApplicationContext private val context: C
     /** Re-reads the time and the 12/24 h setting. Call on activity start / resume. */
     fun refresh() {
         _now.value = currentMinute()
-        _is24Hour.value = DateFormat.is24HourFormat(context)
+        _is24Hour.value = resolveIs24Hour(format, DateFormat.is24HourFormat(context))
     }
 
     private fun currentMinute(): ZonedDateTime = ZonedDateTime.now().truncatedTo(ChronoUnit.MINUTES)
