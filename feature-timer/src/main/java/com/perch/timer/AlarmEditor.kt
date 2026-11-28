@@ -27,6 +27,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedButton
+import androidx.lifecycle.compose.LifecycleResumeEffect
+
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -215,6 +218,30 @@ internal fun AlarmEditor(initial: AlarmEntity?, defaultSound: String?, onSave: (
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error,
                 )
+            }
+
+            // UX6: hear it before relying on it, and say so when it would ring silently.
+            var testing by remember { mutableStateOf(false) }
+            LaunchedEffect(testing) {
+                if (!testing) return@LaunchedEffect
+                try { previewSound(context, previewCandidates(context, sound, defaultSound)) } finally { testing = false }
+            }
+            LifecycleResumeEffect(Unit) { onPauseOrDispose { testing = false } }
+            var recheck by remember { mutableIntStateOf(0) }
+            LifecycleResumeEffect(Unit) { recheck++; onPauseOrDispose {} }
+            val silent by produceState<Missing?>(null, recheck) {
+                value = withContext(Dispatchers.IO) { silentAlarmProblem(missingPermissions(context)) }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = { testing = !testing }, modifier = Modifier.height(48.dp)) {
+                    Text(if (testing) "Stop" else "Test sound", style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+            silent?.let { m ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(m.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { m.fix(context); recheck++ }, modifier = Modifier.height(48.dp)) { Text(m.action) }
+                }
             }
 
             if (initial != null) {
