@@ -131,7 +131,7 @@ internal fun AlarmEditor(initial: AlarmEntity?, defaultSound: String?, onSave: (
     val locale = LocalConfiguration.current.locales[0]
 
     EditorScaffold(
-        title = if (initial == null) "Add Alarm" else "Edit Alarm",
+        title = if (initial == null) "Add alarm" else "Edit alarm",
         confirmText = "Save",
         confirmEnabled = true,
         onCancel = onCancel,
@@ -219,7 +219,7 @@ internal fun AlarmEditor(initial: AlarmEntity?, defaultSound: String?, onSave: (
 
             if (initial != null) {
                 TextButton(onClick = onDelete, Modifier.fillMaxWidth().height(56.dp)) {
-                    Text("Delete Alarm", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
+                    Text("Delete alarm", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
                 }
             }
         }
@@ -234,7 +234,7 @@ internal fun CustomTimerEditor(onStart: (label: String, minutes: Int) -> Unit, o
     var label by remember { mutableStateOf("Timer") }
     val total = hours * 60 + minutes
     EditorScaffold(
-        title = "Custom Timer",
+        title = "Custom timer",
         confirmText = "Start",
         confirmEnabled = total > 0,
         onCancel = onCancel,

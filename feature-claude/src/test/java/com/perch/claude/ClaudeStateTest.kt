@@ -29,7 +29,7 @@ class ClaudeStateTest {
         val stale = state(now = 15 * min + 1) as ClaudeUiState.Shown
         assertTrue(stale.stale)
         val failed = state(now = min, error = FetchError.UNAVAILABLE) as ClaudeUiState.Shown
-        assertEquals("Usage unavailable", failed.problem)
+        assertEquals("Couldn't update. Pull down to try again.", failed.problem)
     }
 
     @Test fun scheduleFloorAndBackoff() {

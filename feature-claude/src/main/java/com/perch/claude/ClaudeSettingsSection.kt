@@ -133,7 +133,8 @@ private fun statusLine(state: ClaudeUiState): String = when (state) {
     ClaudeUiState.Disabled -> "Connected. Usage page is turned off."
     ClaudeUiState.KeyRejected -> "claude.ai didn't accept this key. Paste it again, making sure it is complete."
     ClaudeUiState.Reconnect -> "Session expired. Paste a new session key or sign in again."
-    ClaudeUiState.Unavailable -> "Connected, but claude.ai didn't return usage."
+    ClaudeUiState.Unavailable -> "Connected, but Claude didn't send usage yet. Perch will try again."
+
     is ClaudeUiState.Shown -> "Connected" + (state.plan?.let { " · $it" } ?: "") + "."
 }
 

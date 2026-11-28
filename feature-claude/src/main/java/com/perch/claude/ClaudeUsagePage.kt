@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -43,6 +42,8 @@ import com.perch.core.time.rememberIs24Hour
 import com.perch.core.time.timePattern
 import com.perch.core.ui.NumeralStyle
 import com.perch.core.ui.PageScaffold
+import com.perch.core.ui.StatusMessage
+
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -69,7 +70,7 @@ fun ClaudeUsagePage(onOpenSettings: (() -> Unit)? = null) {
             // Scrollable so the pull gesture reaches PullToRefreshBox.
             Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 when (val s = state) {
-                    ClaudeUiState.Loading -> Message("Loading usage…")
+                    ClaudeUiState.Loading -> Message("Loading usage…", "This takes a few seconds.")
                     ClaudeUiState.NotConnected ->
                         Message("Connect Claude", "Paste your claude.ai session key in Settings.", settingsLink = true, onOpenSettings)
                     ClaudeUiState.Disabled ->
@@ -78,7 +79,7 @@ fun ClaudeUsagePage(onOpenSettings: (() -> Unit)? = null) {
                         Message("Claude didn't accept this key", "Paste the sessionKey again in Settings. Check that it is complete.", settingsLink = true, onOpenSettings)
                     ClaudeUiState.Reconnect ->
                         Message("Reconnect Claude", "Your Claude session has expired.", settingsLink = true, onOpenSettings)
-                    ClaudeUiState.Unavailable -> Message("Usage unavailable", "claude.ai didn't return usage. Pull to retry.")
+                    ClaudeUiState.Unavailable -> Message("Can't show usage right now", "Claude didn't send it. Check your connection.", action = "Try again", onAction = refresh)
                     is ClaudeUiState.Shown -> UsageView(s, onTap = refresh, onLongPress = onOpenSettings)
                 }
             }
@@ -92,21 +93,22 @@ private fun Message(
     body: String? = null,
     settingsLink: Boolean = false,
     onOpenSettings: (() -> Unit)? = null,
+    action: String? = null,
+    onAction: (() -> Unit)? = null,
 ) {
     Column(
         Modifier.fillMaxWidth().padding(top = 110.dp, start = 48.dp, end = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(title, style = MaterialTheme.typography.headlineLarge)
-        body?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        if (settingsLink) {
-            if (onOpenSettings != null) {
-                Button(onClick = onOpenSettings) { Text("Open Settings") }
-            } else {
-                Text("Long-press to open Settings", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
+        // UX13: one title, one line, one action.
+        val settings = settingsLink && onOpenSettings != null
+        StatusMessage(
+            title,
+            body = if (settingsLink && onOpenSettings == null) listOfNotNull(body, "Long-press to open Settings.").joinToString(" ") else body,
+            action = if (settings) "Open Settings" else action,
+            onAction = if (settings) onOpenSettings else onAction,
+        )
         NotAffiliated()
     }
 }
@@ -143,7 +145,7 @@ private fun UsageView(s: ClaudeUiState.Shown, onTap: () -> Unit, onLongPress: ((
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Updated ${agoLabel(now - s.fetchedAt)}", style = MaterialTheme.typography.bodyLarge, color = muted)
-            if (s.stale) Tag("STALE", MaterialTheme.colorScheme.error)
+            if (s.stale) Tag("Out of date", MaterialTheme.colorScheme.error)
             s.problem?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error) }
         }
         NotAffiliated()
