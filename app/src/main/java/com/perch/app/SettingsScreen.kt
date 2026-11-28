@@ -68,6 +68,8 @@ import com.perch.claude.ClaudeSettingsSection
 import com.perch.core.log.PerchLog
 import com.perch.core.settings.KeepScreenOn
 import com.perch.core.settings.TimeFormatPref
+import com.perch.core.pages.Page
+
 import com.perch.media.NOTIFICATION_ACCESS_DISCLOSURE
 import com.perch.media.hasNotificationAccess
 import com.perch.media.openNotificationAccessSettings
@@ -120,6 +122,7 @@ fun SettingsScreen(scrollToReliability: Boolean = false, onClose: () -> Unit) {
                 KeepScreenOnRow(state.keepScreenOn, vm::setKeepScreenOn)
                 SettingRow("Clock format", timeFormatLabel(state.timeFormat)) { vm.setTimeFormat(nextTimeFormat(state.timeFormat)) }
             }
+            SettingsSection("Pages") { PagesRows(state, vm) }
             val reliability = remember { BringIntoViewRequester() }
             SettingsSection("Alarms & reliability", Modifier.bringIntoViewRequester(reliability)) {
                 AlarmSoundRow(state.alarmSoundUri, onChange = vm::setAlarmSoundUri)
@@ -147,6 +150,48 @@ private fun SettingsSection(title: String, modifier: Modifier = Modifier, conten
 @Composable
 private fun SubHeading(text: String) {
     Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+}
+
+/** UX10: show or hide each page (the Clock always shows) and the idle return to the Clock. */
+@Composable
+private fun PagesRows(state: SettingsState, vm: SettingsViewModel) {
+    SettingRow("Clock", "Always shown", onClick = null)
+    Page.entries.filter { it != Page.CLOCK }.forEach { page ->
+        val shown = page !in state.hiddenPages
+        val needsClaude = page == Page.CLAUDE && !state.claudeEnabled
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .toggleable(value = shown, role = Role.Switch, onValueChange = { vm.setPageHidden(page, !it) }),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(pageLabel(page), style = MaterialTheme.typography.bodyLarge)
+                if (needsClaude && shown) Text(
+                    "Shows once Claude is connected and Show Claude usage is on.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = shown, onCheckedChange = null, colors = perchSwitchColors())
+        }
+    }
+    SettingRow("Return to Clock after idle", idleLabel(state.idleReturnMin)) { vm.setIdleReturnMin(nextIdleReturn(state.idleReturnMin)) }
+}
+
+private fun pageLabel(p: Page) = when (p) {
+    Page.CLOCK -> "Clock"
+    Page.TIMER -> "Timer and alarms"
+    Page.MEDIA -> "Music"
+    Page.CLAUDE -> "Claude usage"
+    Page.PHOTOS -> "Photos"
+}
+
+private fun idleLabel(min: Int) = if (min <= 0) "Off" else "After $min min"
+
+/** Off, 5, 15, 30 min, then Off again. */
+internal fun nextIdleReturn(min: Int): Int {
+    val choices = SettingsRepository.IDLE_RETURN_CHOICES
+    return choices[(choices.indexOf(min).coerceAtLeast(0) + 1) % choices.size]
 }
 
 private fun timeFormatLabel(f: TimeFormatPref) = when (f) {

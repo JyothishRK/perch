@@ -10,6 +10,12 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import com.perch.core.pages.Page
+import com.perch.core.pages.savedPage
+import com.perch.core.pages.visiblePages
+
+
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
@@ -41,7 +47,10 @@ class SettingsRepository internal constructor(private val store: DataStore<Prefe
     @Inject constructor(@ApplicationContext context: Context) : this(context.settingsDataStore)
 
     private object K {
-        val lastPage = intPreferencesKey("last_page")
+        val lastPage = intPreferencesKey("last_page") // up to 3.0: the pager index, read once for migration
+        val lastPageName = stringPreferencesKey("last_page_name")
+        val hiddenPages = stringSetPreferencesKey("hidden_pages")
+        val idleReturnMin = intPreferencesKey("idle_return_min")
         val claudeEnabled = booleanPreferencesKey("claude_enabled")
         val photoSource = stringPreferencesKey("photo_source")
         val photoFolderUri = stringPreferencesKey("photo_folder_uri")
@@ -67,8 +76,29 @@ class SettingsRepository internal constructor(private val store: DataStore<Prefe
         store.edit { if (value == null) it.remove(key) else it[key] = value }
     }
 
-    val lastPage: Flow<Int> = read { it[K.lastPage] ?: 0 }
-    suspend fun setLastPage(value: Int) = write(K.lastPage, value)
+    /** The page shown last, by name so it survives pages being hidden or shown (UX10). */
+    val lastPage: Flow<Page> = read { p -> savedPage(p[K.lastPageName], p[K.lastPage]) }
+
+    suspend fun setLastPage(value: Page) = write(K.lastPageName, value.name)
+
+    /** Pages the user hid in Settings > Pages. Never contains the Clock. */
+    val hiddenPages: Flow<Set<Page>> = read(::hiddenFrom)
+    suspend fun setPageHidden(page: Page, hidden: Boolean) {
+        if (page == Page.CLOCK) return
+        store.edit { p ->
+            val now = hiddenFrom(p).let { if (hidden) it + page else it - page }
+            p[K.hiddenPages] = now.map { it.name }.toSet()
+        }
+    }
+    private fun hiddenFrom(p: Preferences): Set<Page> =
+        p[K.hiddenPages].orEmpty().mapNotNull { n -> Page.entries.firstOrNull { it.name == n } }.toSet() - Page.CLOCK
+
+    /** The pager's pages, in order (UX10). One read, so the first frame can use it. */
+    val visiblePages: Flow<List<Page>> = read { p -> visiblePages(hiddenFrom(p), p[K.claudeEnabled] ?: false) }
+
+    /** Minutes without a touch before the pager goes back to the Clock; 0 = off (the default). */
+    val idleReturnMin: Flow<Int> = read { (it[K.idleReturnMin] ?: 0).takeIf { m -> m in IDLE_RETURN_CHOICES } ?: 0 }
+    suspend fun setIdleReturnMin(value: Int) = write(K.idleReturnMin, value.takeIf { it in IDLE_RETURN_CHOICES } ?: 0)
 
     val claudeEnabled: Flow<Boolean> = read { it[K.claudeEnabled] ?: false }
     suspend fun setClaudeEnabled(value: Boolean) = write(K.claudeEnabled, value)
@@ -122,6 +152,7 @@ class SettingsRepository internal constructor(private val store: DataStore<Prefe
     companion object {
 
         val PHOTO_INTERVAL_RANGE = 10..600
+        val IDLE_RETURN_CHOICES = listOf(0, 5, 15, 30)
         const val DEFAULT_NIGHT_BRIGHTNESS = 0.05f
         val NIGHT_BRIGHTNESS_RANGE = 0.01f..0.3f
     }

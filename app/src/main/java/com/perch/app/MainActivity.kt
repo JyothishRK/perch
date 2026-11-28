@@ -15,7 +15,9 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.runtime.collectAsState
+import com.perch.core.pages.Page
 import com.perch.core.pages.PageVisibility
+
 import com.perch.core.settings.KeepScreenOn
 import com.perch.core.settings.SettingsRepository
 import com.perch.core.time.ClockTicker
@@ -69,14 +71,16 @@ class MainActivity : ComponentActivity() {
         }
         // ponytail: one tiny DataStore read on the main thread so the saved page is there on frame 1.
         // Bounded and guarded: a slow or broken store opens on the Clock page instead of hanging or crashing.
-        val initial = runCatching { runBlocking { withTimeoutOrNull(FIRST_READ_TIMEOUT_MS) { settings.lastPage.first() } } }
+        val (initialPage, initialPages) = runCatching {
+            runBlocking { withTimeoutOrNull(FIRST_READ_TIMEOUT_MS) { settings.lastPage.first() to settings.visiblePages.first() } }
+        }
             .onFailure { PerchLog.e("MainActivity", "lastPage read failed", it) }
-            .getOrNull() ?: 0
+            .getOrNull() ?: (Page.CLOCK to listOf(Page.CLOCK))
         setContent {
             val night = nightState()
             val nightLevel by settings.nightBrightness.collectAsState(initial = SettingsRepository.DEFAULT_NIGHT_BRIGHTNESS)
             LaunchedEffect(night, nightLevel) { setBrightness(if (night) nightLevel else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) }
-            PerchShell(initial, settings, ticker, pageVisibility, night)
+            PerchShell(initialPage, initialPages, settings, ticker, pageVisibility, night)
         }
     }
 
