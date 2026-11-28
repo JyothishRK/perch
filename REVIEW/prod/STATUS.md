@@ -114,3 +114,15 @@ T-01–T-03 (Robolectric: `AlarmSchedulerRescheduleTest`, `AlarmSchedulerFireTes
 (`RoomMigrationTest`, v1→v3 and v2→v3 via raw SQL plus the real migrations): 33 new tests. Gate green,
 **168 unit tests**, 0 failures. Still to do after Phase 2.5: T-21–T-24 Compose UI tests and the
 baseline profile / Macrobenchmark (need the phone).
+
+## Phase 2.5: usability (2026-11-28)
+
+Audit in `REVIEW/prod/UX.md`; owner approved all Must items (UX1–UX7) and the UX9 rename on 2026-11-28.
+All 17 UX items implemented in one batch and merged. Gate `clean assembleDebug assembleRelease test lint`:
+**BUILD SUCCESSFUL, 188 unit tests**, 0 failures, no new lint issues. Includes onboarding + setup checklist,
+gesture hint, What's new, Settings regroup with 12/24 h, Pages show/hide + idle return, editors clear of the
+status bar, test sound + silent-alarm warning, photo remove with 8 s undo, plain error copy, "Claude sign-in
+code", 48 dp rows, licences page, splash, monochrome icon, haptics.
+
+Still open for the Phase 2.5 gate: after-screenshots on the phone (fresh-install walk is in Phase 4), and the
+usability test with 2–3 people (owner; script at the end of UX.md).
