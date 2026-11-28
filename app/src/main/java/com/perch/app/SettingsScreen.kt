@@ -263,7 +263,8 @@ private fun MusicRows() {
         onPauseOrDispose {}
     }
     var disclose by rememberSaveable { mutableStateOf(false) }
-    if (!isMusicAvailable(context)) {
+    val musicAvailable = remember { isMusicAvailable(context) }
+    if (!musicAvailable) {
         Text(LITE_MUSIC_MESSAGE, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         return
     }
