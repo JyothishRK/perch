@@ -1,5 +1,7 @@
 package com.perch.timer
 
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -92,6 +94,7 @@ internal fun EditorScaffold(
     onConfirm: () -> Unit,
     content: @Composable RowScope.() -> Unit,
 ) {
+    val haptics = LocalHapticFeedback.current // UX16: Save / Start confirm with a tap
     Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         // The dialog is its own window, so the activity's immersive mode doesn't reach it.
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
@@ -110,7 +113,7 @@ internal fun EditorScaffold(
                         Text("Cancel", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal))
                     }
                     Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.align(Alignment.Center))
-                    TextButton(onClick = onConfirm, Modifier.align(Alignment.CenterEnd).height(48.dp), enabled = confirmEnabled) {
+                    TextButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); onConfirm() }, Modifier.align(Alignment.CenterEnd).height(48.dp), enabled = confirmEnabled) {
                         Text(confirmText, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
                     }
                 }
