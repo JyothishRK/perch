@@ -57,16 +57,32 @@ accounts, no ads and no tracking.
 
 ## Install
 
-Perch is distributed as an APK on GitHub Releases. It needs Android 10 or newer.
+Perch is distributed as an APK on GitHub Releases. It needs Android 10 or newer. Each release has two APKs:
 
-1. Download `perch-<version>.apk` from the [latest release](https://github.com/JyothishRK/perch/releases/latest)
-   and open it on your phone. Allow installs from your browser or file manager when Android asks.
+| APK | What it is |
+| --- | --- |
+| `perch-<version>.apk` | Full Perch, including the Music page (what's playing, with controls). |
+| `perch-<version>-lite.apk` | Everything except the Music page. Installs from a browser even where Play Protect blocks the full build. |
+
+1. Download an APK from the [latest release](https://github.com/JyothishRK/perch/releases/latest) and open it on your
+   phone. Allow installs from your browser or file manager when Android asks.
 2. Open Perch and follow the short setup. For alarms you can rely on, allow notifications and, on Xiaomi, Oppo,
    realme or Vivo phones, auto-launch and unrestricted battery. **Settings > Setup checklist** shows what's missing.
-3. For music controls on Android 13 and newer, a sideloaded app first needs **App info > ⋮ > Allow restricted
-   settings** before you can grant notification access.
+3. Music controls (full build only): on Android 13 and newer, a sideloaded app first needs **App info > ⋮ > Allow
+   restricted settings** before you can grant notification access.
 
-Each release lists the APK's SHA-256 and the signing certificate fingerprint so you can check the download.
+Each release lists the APKs' SHA-256 and the signing certificate fingerprint so you can check the download.
+
+### "App blocked to protect your device"
+
+In some countries (India, Singapore, Thailand, Brazil and others) Google Play Protect blocks any app that asks for
+notification access when it's installed from a browser, messaging app or file manager. The full Perch needs notification
+access to read the media session for the Music page, so it can be blocked there with only a **Got it** button. Perch
+never reads your notifications; see [PRIVACY.md](PRIVACY.md). Keep Play Protect on and pick one of these:
+
+- **Install Perch Lite** (`perch-<version>-lite.apk`). It has no notification access, so Play Protect lets it through.
+  You get everything except the Music page. You can install the full build over it later and keep your settings.
+- **Install from a computer** with `adb install perch-<version>.apk`. Play Protect doesn't apply this block to adb installs.
 
 ## Privacy
 

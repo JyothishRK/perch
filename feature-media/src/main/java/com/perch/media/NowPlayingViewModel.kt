@@ -116,10 +116,14 @@ class NowPlayingViewModel @Inject constructor(
 
     fun setResumed(r: Boolean) { resumed.value = r }
 
+    /** False in Perch Lite, which has no notification listener. */
+    val musicAvailable: Boolean = isMusicAvailable(ctx)
+
     fun hasAccess() = hasNotificationAccess(ctx)
 
     private fun attach() {
         detach()
+        if (!musicAvailable) { _ui.value = _ui.value.copy(loaded = true); return }
         val granted = hasAccess()
         _ui.value = _ui.value.copy(accessGranted = granted)
         if (!granted) { _ui.value = _ui.value.copy(loaded = true); return }

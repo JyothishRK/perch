@@ -12,7 +12,7 @@ fun secret(name: String): String? =
 
 // M6: the version comes from the tag. CI sets PERCH_VERSION_NAME from vMAJOR.MINOR.PATCH;
 // versionCode = MAJOR*10000 + MINOR*100 + PATCH unless PERCH_VERSION_CODE overrides it.
-val perchVersionName = secret("PERCH_VERSION_NAME") ?: "3.0.0-dev"
+val perchVersionName = secret("PERCH_VERSION_NAME") ?: "3.0.1-dev"
 val perchVersionCode = secret("PERCH_VERSION_CODE")?.toInt() ?: run {
     val (major, minor, patch) = Regex("""^(\d+)\.(\d+)\.(\d+)""").find(perchVersionName)?.destructured
         ?: throw GradleException("PERCH_VERSION_NAME '$perchVersionName' must start with MAJOR.MINOR.PATCH")
@@ -28,7 +28,7 @@ val signingProblems = (listOf("PERCH_STORE_PASSWORD", "PERCH_KEY_ALIAS", "PERCH_
     listOfNotNull("a keystore at $keystorePath".takeUnless { hasKeystore }))
     .takeIf { (hasKeystore || requireSigning) && it.isNotEmpty() }
 // Checked only when a release variant is built, so debug builds never need the passwords.
-tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+tasks.matching { it.name in setOf("preFullReleaseBuild", "preLiteReleaseBuild") }.configureEach {
     doFirst {
         if (signingProblems != null) throw GradleException("Release signing is missing: ${signingProblems.joinToString()}. See README > Release signing.")
         if (!hasKeystore) logger.warn("Perch: no keystore at $keystorePath, the release APK will be unsigned.")
@@ -45,6 +45,16 @@ android {
         versionCode = perchVersionCode
         versionName = perchVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+    // Lite drops the notification listener (and so the Music page). In some countries Play Protect blocks
+    // browser installs of any app that declares one; see README > Install.
+    flavorDimensions += "edition"
+    productFlavors {
+        create("full") { dimension = "edition" }
+        create("lite") {
+            dimension = "edition"
+            versionNameSuffix = "-lite"
+        }
     }
     signingConfigs {
         if (hasKeystore) create("release") {

@@ -27,6 +27,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Test, lint and an unsigned release (proves R8 and resource shrinking)
         run: ./gradlew --stacktrace test lint :app:assembleRelease
+      - name: Lite has no notification listener; both APKs have a PNG launcher icon
+        run: ./.github/check-apk-permissions.sh app/build/outputs/apk/full/release/app-full-release-unsigned.apk app/build/outputs/apk/lite/release/app-lite-release-unsigned.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -37,7 +39,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: mapping
-          path: app/build/outputs/mapping/release/mapping.txt
+          path: app/build/outputs/mapping/*Release/mapping.txt
           if-no-files-found: ignore
 
   security:
@@ -91,24 +93,27 @@ jobs:
         run: |
           export PERCH_VERSION_NAME="${GITHUB_REF_NAME#v}"
           ./gradlew -Pperch.requireSigning=true :app:assembleRelease
-          sha256sum app/build/outputs/apk/release/app-release.apk | tee app/build/outputs/apk/release/app-release.apk.sha256
       - name: Remove keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/perch-upload.jks"
-      - name: Publish GitHub release (APK + checksum only; mapping stays a private artifact)
+      - name: Publish GitHub release (full + lite APKs and checksums; mapping stays a private artifact)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd app/build/outputs/apk/release
-          cp app-release.apk "perch-${GITHUB_REF_NAME}.apk"
-          sha256sum "perch-${GITHUB_REF_NAME}.apk" > "perch-${GITHUB_REF_NAME}.apk.sha256"
+          out=app/build/outputs/apk
+          mkdir -p dist
+          cp "$out/full/release/app-full-release.apk" "dist/perch-${GITHUB_REF_NAME}.apk"
+          cp "$out/lite/release/app-lite-release.apk" "dist/perch-${GITHUB_REF_NAME}-lite.apk"
+          # Lite must not declare a notification listener, or Play Protect blocks browser installs again.
+          ./.github/check-apk-permissions.sh "dist/perch-${GITHUB_REF_NAME}.apk" "dist/perch-${GITHUB_REF_NAME}-lite.apk"
+          cd dist
+          for f in *.apk; do sha256sum "$f" > "$f.sha256"; done
           gh release create "$GITHUB_REF_NAME" --title "Perch ${GITHUB_REF_NAME}" \
             --notes-file "$GITHUB_WORKSPACE/RELEASE_NOTES.md" \
-            "perch-${GITHUB_REF_NAME}.apk" "perch-${GITHUB_REF_NAME}.apk.sha256"
+            *.apk *.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ github.ref_name }}
           path: |
-            app/build/outputs/apk/release/app-release.apk
-            app/build/outputs/apk/release/app-release.apk.sha256
-            app/build/outputs/mapping/release/mapping.txt
+            dist/
+            app/build/outputs/mapping/*Release/mapping.txt

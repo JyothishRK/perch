@@ -70,8 +70,10 @@ import com.perch.core.settings.KeepScreenOn
 import com.perch.core.settings.TimeFormatPref
 import com.perch.core.pages.Page
 
+import com.perch.media.LITE_MUSIC_MESSAGE
 import com.perch.media.NOTIFICATION_ACCESS_DISCLOSURE
 import com.perch.media.hasNotificationAccess
+import com.perch.media.isMusicAvailable
 import com.perch.media.openNotificationAccessSettings
 
 import com.perch.core.settings.SettingsRepository
@@ -261,6 +263,11 @@ private fun MusicRows() {
         onPauseOrDispose {}
     }
     var disclose by rememberSaveable { mutableStateOf(false) }
+    val musicAvailable = remember { isMusicAvailable(context) }
+    if (!musicAvailable) {
+        Text(LITE_MUSIC_MESSAGE, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
     val ok = granted ?: return
     StatusRow("Notification access (shows what's playing)", ok, if (ok) "On" else "Allow") { disclose = true }
     if (disclose) AlertDialog(

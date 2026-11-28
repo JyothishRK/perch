@@ -70,6 +70,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.perch.media.NOTIFICATION_ACCESS_DISCLOSURE
 import com.perch.media.hasNotificationAccess
+import com.perch.media.isMusicAvailable
 import com.perch.media.openNotificationAccessSettings
 import com.perch.photos.readImagesPermission
 import com.perch.timer.Missing
@@ -220,7 +221,7 @@ private fun LongPressDemo() {
 /** One permission in the checklist: why Perch wants it, its live state, Grant and Skip. */
 private data class SetupItem(val title: String, val why: String, val done: Boolean, val grant: () -> Unit)
 
-private data class SetupStatus(val missing: List<Missing>, val music: Boolean, val photos: Boolean)
+private data class SetupStatus(val missing: List<Missing>, val music: Boolean, val photos: Boolean, val musicAvailable: Boolean)
 
 @Composable
 private fun Checklist() {
@@ -237,6 +238,7 @@ private fun Checklist() {
                 missingPermissions(context),
                 hasNotificationAccess(context),
                 ContextCompat.checkSelfPermission(context, readImagesPermission) == PackageManager.PERMISSION_GRANTED,
+                isMusicAvailable(context),
             )
         }
     }
@@ -264,7 +266,7 @@ private fun Checklist() {
         if (Build.VERSION.SDK_INT >= 34) {
             add(SetupItem("Full-screen alarms", "So a ringing alarm lights up the screen, even when locked.", Missing.FULL_SCREEN !in s.missing) { Missing.FULL_SCREEN.fix(context) })
         }
-        add(SetupItem("Music controls", "So the Music page can show and control what's playing.", s.music) { disclose = true })
+        if (s.musicAvailable) add(SetupItem("Music controls", "So the Music page can show and control what's playing.", s.music) { disclose = true })
         add(
             SetupItem("Photos (optional)", "So the Photos page can show a folder from this phone.", s.photos) {
                 if (!askedPhotos) {
