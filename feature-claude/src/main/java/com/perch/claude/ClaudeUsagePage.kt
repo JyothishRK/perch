@@ -72,13 +72,14 @@ fun ClaudeUsagePage(onOpenSettings: (() -> Unit)? = null) {
                 when (val s = state) {
                     ClaudeUiState.Loading -> Message("Loading usage…", "This takes a few seconds.")
                     ClaudeUiState.NotConnected ->
-                        Message("Connect Claude", "Paste your claude.ai session key in Settings.", settingsLink = true, onOpenSettings)
+                        Message("Connect Claude", "Add your Claude sign-in code in Settings.", settingsLink = true, onOpenSettings)
                     ClaudeUiState.Disabled ->
                         Message("Claude usage is off", "Turn on \"Show Claude usage\" in Settings.", settingsLink = true, onOpenSettings)
                     ClaudeUiState.KeyRejected ->
-                        Message("Claude didn't accept this key", "Paste the sessionKey again in Settings. Check that it is complete.", settingsLink = true, onOpenSettings)
+                        Message("Claude didn't accept the sign-in code", "Paste it again in Settings, making sure it's complete.", settingsLink = true, onOpenSettings)
                     ClaudeUiState.Reconnect ->
-                        Message("Reconnect Claude", "Your Claude session has expired.", settingsLink = true, onOpenSettings)
+                        Message("Reconnect Claude", "You've been signed out of Claude.", settingsLink = true, onOpenSettings)
+
                     ClaudeUiState.Unavailable -> Message("Can't show usage right now", "Claude didn't send it. Check your connection.", action = "Try again", onAction = refresh)
                     is ClaudeUiState.Shown -> UsageView(s, onTap = refresh, onLongPress = onOpenSettings)
                 }

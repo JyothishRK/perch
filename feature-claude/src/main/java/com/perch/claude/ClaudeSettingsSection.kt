@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -131,8 +133,8 @@ private fun statusLine(state: ClaudeUiState): String = when (state) {
     ClaudeUiState.Loading -> "Checking…"
     ClaudeUiState.NotConnected -> "Not connected."
     ClaudeUiState.Disabled -> "Connected. Usage page is turned off."
-    ClaudeUiState.KeyRejected -> "claude.ai didn't accept this key. Paste it again, making sure it is complete."
-    ClaudeUiState.Reconnect -> "Session expired. Paste a new session key or sign in again."
+    ClaudeUiState.KeyRejected -> "Claude didn't accept this sign-in code. Paste it again, making sure it's complete."
+    ClaudeUiState.Reconnect -> "Signed out of Claude. Paste a new sign-in code or sign in again."
     ClaudeUiState.Unavailable -> "Connected, but Claude didn't send usage yet. Perch will try again."
 
     is ClaudeUiState.Shown -> "Connected" + (state.plan?.let { " · $it" } ?: "") + "."
@@ -165,21 +167,26 @@ private fun PasteKey(onSubmit: (String, (ConnectResult) -> Unit) -> Unit, reconn
         onSubmit(submitted) { r ->
             error = when (r) {
                 ConnectResult.OK -> null
-                ConnectResult.INVALID -> "Invalid key: it has spaces or non-ASCII characters. Re-copy it."
-                ConnectResult.STORE_FAILED -> "Couldn't save the key on this phone. Try again."
+                ConnectResult.INVALID -> "That isn't a sign-in code: it has spaces or unusual characters. Copy it again."
+                ConnectResult.STORE_FAILED -> "Couldn't save the sign-in code on this phone. Try again."
             }
             value = "" // don't keep the key in Compose state, on failure either
             if (r == ConnectResult.OK) clearClipIfKey(context, submitted)
         }
     }
-    Text("Paste session key (works with Google accounts)", style = MaterialTheme.typography.titleSmall)
-    Text(
+    // UX9: plain label on screen; the technical steps (DevTools, the sessionKey cookie) live only in the how-to.
+    var howTo by rememberSaveable { mutableStateOf(false) }
+    Text("Claude sign-in code (works with Google accounts)", style = MaterialTheme.typography.titleSmall)
+    TextButton(onClick = { howTo = !howTo }, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text(if (howTo) "Hide steps" else "How do I get this?")
+    }
+    if (howTo) Text(
         "1. On a computer, open claude.ai in Chrome and sign in (Google is fine).\n" +
             "2. Open DevTools (F12) > Application > Cookies > https://claude.ai.\n" +
-            "3. Click sessionKey and copy its Value.\n" +
+            "3. Click sessionKey and copy its Value. That is your sign-in code.\n" +
             "4. Send it to this phone, paste it below and tap Connect.\n" +
             "Send it privately (to yourself, not a group chat): anyone with it can use your account. " +
-            "Don't sign out of claude.ai on the computer afterwards, that ends the key.",
+            "Don't sign out of claude.ai on the computer afterwards, that ends the code.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -187,7 +194,7 @@ private fun PasteKey(onSubmit: (String, (ConnectResult) -> Unit) -> Unit, reconn
         OutlinedTextField(
             value = value,
             onValueChange = { value = it; error = null },
-            label = { Text("sessionKey") },
+            label = { Text("Claude sign-in code") },
             singleLine = true,
             isError = error != null,
             supportingText = error?.let { msg -> { Text(msg) } },
@@ -196,7 +203,7 @@ private fun PasteKey(onSubmit: (String, (ConnectResult) -> Unit) -> Unit, reconn
             keyboardActions = KeyboardActions(onDone = { if (value.isNotBlank()) submit() }),
             modifier = Modifier.weight(1f).focusRequester(focus),
         )
-        Button(onClick = submit, enabled = value.isNotBlank()) { Text(if (reconnect) "Replace key" else "Connect") }
+        Button(onClick = submit, enabled = value.isNotBlank()) { Text(if (reconnect) "Replace code" else "Connect") }
     }
 }
 
@@ -272,7 +279,7 @@ private fun LoginDialog(onKey: (String, onFail: () -> Unit) -> Unit, onUsePasteK
             }
             if (keyRejected) {
                 Text(
-                    "Signed in, but Perch couldn't use the session key it got. Close this and paste the key instead.",
+                    "Signed in, but Perch couldn't use the sign-in code it got. Close this and paste the code instead.",
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -283,11 +290,11 @@ private fun LoginDialog(onKey: (String, onFail: () -> Unit) -> Unit, onUsePasteK
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        "Google sign-in doesn't work inside apps. Use Paste session key instead.",
+                        "Google sign-in doesn't work inside apps. Paste a Claude sign-in code instead.",
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    Button(onClick = onUsePasteKey) { Text("Paste session key") }
+                    Button(onClick = onUsePasteKey) { Text("Paste sign-in code") }
                 }
             }
             AndroidView(
