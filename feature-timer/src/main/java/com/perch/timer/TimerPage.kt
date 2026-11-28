@@ -1,5 +1,7 @@
 package com.perch.timer
 
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -101,6 +103,7 @@ private const val DEFAULT_MINUTES = 25
 @Composable
 fun TimerPage(onOpenSettings: (() -> Unit)? = null, vm: TimerViewModel = hiltViewModel()) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current // UX16: primary actions confirm with a tap
     val alarms by vm.alarms.collectAsStateWithLifecycle()
     val timer by vm.timer.collectAsStateWithLifecycle()
     val ringing by RingService.current.collectAsStateWithLifecycle()
@@ -170,9 +173,9 @@ fun TimerPage(onOpenSettings: (() -> Unit)? = null, vm: TimerViewModel = hiltVie
             val is24h = rememberIs24Hour()
             if (ring != null) {
                 Notice("Ringing: ${ring.displayLabel}", notice) {
-                    if (ring.canSnooze) TextButton(onClick = { RingService.snooze(context) }) { Text("Snooze") }
+                    if (ring.canSnooze) TextButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); RingService.snooze(context) }) { Text("Snooze") }
                     if (ring.hasTimer) TextButton(onClick = { RingService.plusMinute(context) }) { Text("+1 min") }
-                    TextButton(onClick = { RingService.stop(context) }) { Text("Stop") }
+                    TextButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); RingService.stop(context) }) { Text("Stop") }
                 }
             } else if (lastDeleted != null) {
                 val d = lastDeleted!!
@@ -207,9 +210,10 @@ fun TimerPage(onOpenSettings: (() -> Unit)? = null, vm: TimerViewModel = hiltVie
                 TimerPane(
                     timer = timer,
                     ticking = visible && started,
-                    onQuick = { label, minutes -> askPermissions(); vm.startTimer(label, minutes) },
+                    onQuick = { label, minutes -> haptics.performHapticFeedback(HapticFeedbackType.Confirm); askPermissions(); vm.startTimer(label, minutes) },
                     onCustom = { customTimer = true },
                     onStartPause = {
+                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                         if (timer == null) {
                             askPermissions()
                             vm.startTimer(DEFAULT_LABEL, DEFAULT_MINUTES)

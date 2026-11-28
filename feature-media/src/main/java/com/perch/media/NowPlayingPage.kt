@@ -122,10 +122,8 @@ fun NowPlayingPage() {
             onDismissRequest = { showDisclosure = false },
             title = { Text("Notification access") },
             text = {
-                Text(
-                    "Android has no separate permission for media controls, so it grants notification access to all notifications. " +
-                        "Perch only reads the media session to show and control what's playing. It ignores notifications and never stores them.",
-                )
+                Text(NOTIFICATION_ACCESS_DISCLOSURE)
+
             },
             confirmButton = { TextButton({ showDisclosure = false; vm.openAccessSettings() }) { Text("Continue") } },
             dismissButton = { TextButton({ showDisclosure = false }) { Text("Not now") } },

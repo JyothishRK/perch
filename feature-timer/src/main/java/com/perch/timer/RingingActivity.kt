@@ -1,5 +1,7 @@
 package com.perch.timer
 
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -89,17 +91,18 @@ class RingingActivity : ComponentActivity() {
                     ) {
                         // Share the width instead of a fixed minimum, so a third button can't push Stop off screen.
                         val big = Modifier.weight(1f).widthIn(max = 260.dp).heightIn(min = 88.dp)
+                        val haptics = LocalHapticFeedback.current // UX16
                         if (ring?.canSnooze == true) {
-                            OutlinedButton(onClick = { RingService.snooze(this@RingingActivity); finish() }, modifier = big) {
+                            OutlinedButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); RingService.snooze(this@RingingActivity); finish() }, modifier = big) {
                                 Text("Snooze 5", fontSize = 30.sp, textAlign = TextAlign.Center)
                             }
                         }
                         if (ring?.hasTimer == true) {
-                            OutlinedButton(onClick = { RingService.plusMinute(this@RingingActivity); finish() }, modifier = big) {
+                            OutlinedButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); RingService.plusMinute(this@RingingActivity); finish() }, modifier = big) {
                                 Text("+1 min", fontSize = 30.sp, textAlign = TextAlign.Center)
                             }
                         }
-                        Button(onClick = { RingService.stop(this@RingingActivity); finish() }, modifier = big) {
+                        Button(onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); RingService.stop(this@RingingActivity); finish() }, modifier = big) {
                             Text("Stop", fontSize = 30.sp, textAlign = TextAlign.Center)
                         }
                     }

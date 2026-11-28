@@ -43,7 +43,8 @@ sealed interface PhotoUiState {
     data class Showing(val photo: Photo) : PhotoUiState
 }
 
-internal val readImagesPermission =
+/** The runtime permission for reading photos on this SDK; also used by onboarding. */
+val readImagesPermission =
     if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
 
 /** Persists read access to a picked folder (null: back to Pictures/Perch), stores it, and lets go of older folders. */
@@ -133,9 +134,25 @@ class PhotoViewModel @Inject constructor(
         }
     }
 
-    private companion object { const val LIBRARY_DEBOUNCE_MS = 3_000L }
+    private companion object {
+        const val LIBRARY_DEBOUNCE_MS = 3_000L
+        const val UNDO_MS = 8_000L
+    }
 
-    private fun show(i: Int?) { i?.let { _state.value = PhotoUiState.Showing(photos[it]) } }
+    // UX4: Remove hides the photo at once and deletes it only when the Undo window ends.
+    private val removal = UndoWindow<Photo>(viewModelScope, UNDO_MS) { p ->
+        val job = google.removePhoto(p.uri) ?: return@UndoWindow
+        viewModelScope.launch { job.join(); reload.value++ }
+    }
+    /** The photo just removed, while it can still be restored. */
+    val pendingRemoval: StateFlow<Photo?> = removal.pending
+
+    private fun show(i: Int?) {
+        var next = i ?: return
+        // Skip the photo waiting to be deleted, unless it is the only one.
+        if (photos[next] == removal.pending.value && photos.size > 1) next = rotation?.next() ?: next
+        _state.value = PhotoUiState.Showing(photos[next])
+    }
 
     private var broken = 0
     fun onShown() { broken = 0 }
@@ -153,9 +170,12 @@ class PhotoViewModel @Inject constructor(
     fun setHidden(value: Boolean) = privacy.setHidden(value)
     fun canRemove(photo: Photo): Boolean = google.owns(photo.uri)
     fun remove(photo: Photo) {
-        val job = google.removePhoto(photo.uri) ?: return
-        viewModelScope.launch { job.join(); reload.value++ }
+        removal.offer(photo)
+        next()
     }
+    fun undoRemove() { removal.undo() }
+    // The repository's own scope does the delete, so committing here still finishes after the page is gone.
+    override fun onCleared() = removal.flush()
     fun useGoogle() { viewModelScope.launch { settings.setPhotoSource(PhotoSource.AMBIENT) } }
     fun onFolderPicked(uri: Uri) { viewModelScope.launch { settings.saveFolder(app, uri) } }
 }

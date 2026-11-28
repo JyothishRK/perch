@@ -1,6 +1,6 @@
-Perch includes the following third-party software. Shown in Settings > About & privacy.
+Perch includes the following third-party software.
 
-FONTS (SIL Open Font License 1.1, full text in OFL.txt)
+FONTS (SIL Open Font License 1.1, full text below)
 - Inter, Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
 - Oswald, Copyright 2016 The Oswald Project Authors (https://github.com/googlefonts/OswaldFont)
 

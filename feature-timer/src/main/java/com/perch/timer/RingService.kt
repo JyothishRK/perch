@@ -280,7 +280,7 @@ class RingService : Service() {
         private const val FALLBACK_ID = 1002
         private const val AUTO_STOP_MS = 10 * 60_000L
 
-        private val ALARM_ATTRS: AudioAttributes = AudioAttributes.Builder()
+        internal val ALARM_ATTRS: AudioAttributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ALARM)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()

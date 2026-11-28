@@ -13,7 +13,6 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Build
 import android.provider.Settings
-import androidx.core.app.NotificationManagerCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -117,7 +116,7 @@ class NowPlayingViewModel @Inject constructor(
 
     fun setResumed(r: Boolean) { resumed.value = r }
 
-    fun hasAccess() = NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)
+    fun hasAccess() = hasNotificationAccess(ctx)
 
     private fun attach() {
         detach()
@@ -267,14 +266,8 @@ class NowPlayingViewModel @Inject constructor(
 
     fun canLaunch(pkg: String?) = pkg != null && ctx.packageManager.getLaunchIntentForPackage(pkg) != null
 
-    fun openAccessSettings() {
-        val detail = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
-            .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, listenerComponent.flattenToString())
-        val general = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-        val intent = if (Build.VERSION.SDK_INT >= 30) detail else general
-        runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            .onFailure { ctx.startActivity(general.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-    }
+    fun openAccessSettings() = openNotificationAccessSettings(ctx)
+
 
     fun openAppInfo() {
         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null))

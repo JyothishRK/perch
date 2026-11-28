@@ -158,7 +158,7 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
     /** Interactive step, called from the UI: returns a consent PendingIntent when Google needs to ask. */
     suspend fun authorize(): Auth {
         if (GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(app) != ConnectionResult.SUCCESS) {
-            return Auth.Failed("Google Play services is missing or out of date on this phone, so Google Photos can't connect.")
+            return Auth.Failed("Google Photos needs Google Play services. Update it from the Play Store, then try again.")
         }
         return try {
             val r = requestAuthorization()
@@ -167,6 +167,7 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            PerchLog.w(TAG, "authorize failed", e)
             Auth.Failed(authMessage(e))
         }
     }
@@ -240,7 +241,7 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
                 parseSession(call("POST", "$API/sessions", "{}".toRequestBody(JSON))).also {
                     sessionId = it.id
                     prefs.edit { putString(KEY_SESSION, it.id) }
-                    openPicker(it.pickerUri ?: throw ImportError("Google Photos didn't return a picker link."))
+                    openPicker(it.pickerUri ?: throw ImportError(COULD_NOT_OPEN))
                 }
             }
             waitForPick(session)
@@ -275,10 +276,10 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
         } catch (e: IOException) {
             // Stop cancels the in-flight call, which surfaces here as an IOException.
             if (isDiskFull(e)) fail(STORAGE_FULL, added)
-            else if (currentCoroutineContext().isActive) fail("Network problem talking to Google Photos.", added) else stopped(added)
+            else if (currentCoroutineContext().isActive) fail(NO_CONNECTION, added) else stopped(added)
         } catch (e: Exception) {
             PerchLog.w(TAG, "import failed", e)
-            fail("Google Photos import failed (${e.javaClass.simpleName}).", added)
+            fail("Something went wrong while adding photos. Tap Add photos to try again.", added)
         } finally {
             // Each step on its own: a full disk (ENOSPC) or any other failure here must not crash the app.
             withContext(NonCancellable) {
@@ -413,10 +414,10 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
 
     private fun httpMessage(code: Int) = when (code) {
         401 -> SIGN_IN_EXPIRED
-        403 -> "Google refused access (403). In Google Cloud, check that the Photos Picker API is enabled and that your " +
-            "Google account is listed as a test user on the OAuth consent screen."
-        429 -> "Google Photos is rate limiting. Try again in a few minutes."
-        else -> "Google Photos returned an error ($code)."
+        // 403: the Picker API is off or the account isn't a test user on the consent screen; call() logs the code.
+        403 -> "Google Photos isn't letting Perch in right now. Try again later."
+        429 -> "Google Photos is busy. Try again in a few minutes."
+        else -> "Google Photos had a problem. Try again in a few minutes."
     }
 
     /** Silent re-authorization; GMS hands back a fresh access token once consent was given. */
@@ -427,11 +428,12 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            PerchLog.w(TAG, "token refresh failed", e)
             throw ImportError(authMessage(e))
         }
         if (r.hasResolution()) throw ImportError(SIGN_IN_EXPIRED)
         remember(r)
-        return token ?: throw ImportError("Google didn't return an access token.")
+        return token ?: throw ImportError(SIGN_IN_EXPIRED)
     }
 
     private fun remember(r: AuthorizationResult) {
@@ -444,11 +446,11 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
     }
 
     private fun openPicker(uri: String) {
-        if (!isPickerUri(uri)) throw ImportError("Google Photos returned an unexpected picker link, so Perch didn't open it.")
+        if (!isPickerUri(uri)) throw ImportError(COULD_NOT_OPEN)
         try {
             app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$uri/autoclose")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: ActivityNotFoundException) {
-            throw ImportError("No browser found to open Google Photos.")
+            throw ImportError("Picking photos needs a web browser. Install or turn one on, then try again.")
         }
     }
 
@@ -483,20 +485,20 @@ class GooglePhotosRepository @Inject constructor(@ApplicationContext private val
         private const val LOW_SPACE = "Less than 500 MB is free on this phone, so Perch stopped downloading. Free up space, then tap Add photos."
         private const val KEY_CHECK = "key.check"
         private val KEY_CHECK_BYTES = "perch-gphotos".toByteArray()
-        private const val KEY_LOST = "Perch can no longer read the downloaded Google Photos on this phone (its security key " +
-            "was reset), so it removed them. Tap Add photos to add them again."
+        private const val KEY_LOST = "Perch could no longer open its downloaded photos, so it removed them. Tap Add photos to add them again."
+        private const val COULD_NOT_OPEN = "Couldn't open Google Photos. Tap Add photos to try again."
+        private const val NO_CONNECTION = "Couldn't reach Google Photos. Check your connection and try again."
         private const val STORAGE_FULL = "Phone storage is full. Free up space, then tap Add photos to continue."
         private val JSON = "application/json".toMediaType()
 
         internal fun authMessage(e: Exception): String = when ((e as? ApiException)?.statusCode) {
-            CommonStatusCodes.DEVELOPER_ERROR ->
-                "Google sign-in isn't set up for this app. In Google Cloud, create an OAuth client of type Android " +
-                    "for package com.perch.app with this app's SHA-1, and enable the Photos Picker API."
+            // DEVELOPER_ERROR: no Android OAuth client for this package and signing key. The caller logs the exception.
+            CommonStatusCodes.DEVELOPER_ERROR -> "Google sign-in isn't available in this copy of Perch."
             CommonStatusCodes.SIGN_IN_REQUIRED -> SIGN_IN_EXPIRED
-            CommonStatusCodes.NETWORK_ERROR -> "No network connection to Google."
+            CommonStatusCodes.NETWORK_ERROR -> "Couldn't reach Google. Check your connection and try again."
             CommonStatusCodes.CANCELED -> "Google sign-in was cancelled."
-            null -> "Google sign-in failed (${e.javaClass.simpleName})."
-            else -> "Google sign-in failed (code ${(e as ApiException).statusCode})."
+            else -> "Couldn't sign in to Google. Tap Add photos to try again."
+
         }
     }
 }

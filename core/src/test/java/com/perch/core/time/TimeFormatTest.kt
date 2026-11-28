@@ -1,7 +1,9 @@
 package com.perch.core.time
 
 import org.junit.Assert.assertEquals
+import com.perch.core.settings.TimeFormatPref
 import org.junit.Test
+
 import java.time.LocalTime
 
 class TimeFormatTest {
@@ -15,5 +17,12 @@ class TimeFormatTest {
         assertEquals("00:00", formatTime(LocalTime.MIDNIGHT, is24Hour = true))
         assertEquals("h:mm a", timePattern(is24Hour = false, amPm = true))
         assertEquals("HH:mm", timePattern(is24Hour = true, amPm = true))
+    }
+
+    @Test fun perchChoiceBeatsThePhone() {
+        assertEquals(true, resolveIs24Hour(TimeFormatPref.SYSTEM, system24 = true))
+        assertEquals(false, resolveIs24Hour(TimeFormatPref.SYSTEM, system24 = false))
+        assertEquals(false, resolveIs24Hour(TimeFormatPref.H12, system24 = true))
+        assertEquals(true, resolveIs24Hour(TimeFormatPref.H24, system24 = false))
     }
 }

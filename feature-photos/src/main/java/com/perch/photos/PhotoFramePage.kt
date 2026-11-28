@@ -19,11 +19,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.CircularProgressIndicator
@@ -97,8 +97,8 @@ private fun Frame(photo: Photo, vm: PhotoViewModel, onScreen: Boolean, onLongPre
         else if (!vm.onBroken()) shown = photo
     }
     var overlay by remember { mutableStateOf(true) }
-    var confirmRemove by remember { mutableStateOf(false) }
     val importing by vm.google.status.collectAsStateWithLifecycle()
+    val removed by vm.pendingRemoval.collectAsStateWithLifecycle()
     var drag by remember { mutableStateOf(0f) }
 
     Box(
@@ -122,7 +122,8 @@ private fun Frame(photo: Photo, vm: PhotoViewModel, onScreen: Boolean, onLongPre
                 verticalArrangement = Arrangement.Bottom,
             ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(start = 28.dp, end = 24.dp, bottom = 20.dp),
+                    // UX4: end padding keeps the pills clear of the shell's 48 dp Settings gear in the corner.
+                    Modifier.fillMaxWidth().padding(start = 28.dp, end = 72.dp, bottom = 20.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -136,18 +137,21 @@ private fun Frame(photo: Photo, vm: PhotoViewModel, onScreen: Boolean, onLongPre
                     )
                     Pill("Hide photos") { vm.setHidden(true) }
                     // Removing rewrites the index, which a running import also does: offer it once that's done.
-                    if (vm.canRemove(photo) && !importing.running) Pill("Remove") { confirmRemove = true }
+                    if (vm.canRemove(photo) && !importing.running && removed == null) Pill("Remove") { vm.remove(photo) }
                 }
             }
         }
+        if (removed != null) {
+            Row(
+                Modifier.align(Alignment.TopCenter).padding(top = 16.dp).clip(RoundedCornerShape(50)).background(Color(0xCC000000))
+                    .padding(start = 20.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Photo removed", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onBackground)
+                TextButton(onClick = vm::undoRemove, modifier = Modifier.heightIn(min = 48.dp)) { Text("Undo") }
+            }
+        }
     }
-    if (confirmRemove) AlertDialog(
-        onDismissRequest = { confirmRemove = false },
-        title = { Text("Remove this photo?") },
-        text = { Text("This deletes the copy on this phone. Your Google Photos library isn't touched.") },
-        confirmButton = { TextButton({ confirmRemove = false; vm.remove(photo) }) { Text("Remove") } },
-        dismissButton = { TextButton({ confirmRemove = false }) { Text("Cancel") } },
-    )
 }
 
 /** A small button on the photo, styled like the clock pill. */
@@ -157,8 +161,8 @@ private fun Pill(label: String, onClick: () -> Unit) {
         label,
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.onBackground,
-        modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0x99000000))
-            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0x99000000)) // 24 sp line + 2 x 12 dp = 48 dp
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
     )
 }
 

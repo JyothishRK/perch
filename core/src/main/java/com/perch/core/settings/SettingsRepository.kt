@@ -9,7 +9,15 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import com.perch.core.pages.Page
+import com.perch.core.pages.savedPage
+import com.perch.core.pages.visiblePages
+
+
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
@@ -26,6 +34,9 @@ enum class PhotoSource { LOCAL_FOLDER, AMBIENT }
 /** When the app keeps the screen awake while it is in front. */
 enum class KeepScreenOn { ALWAYS, WHEN_CHARGING }
 
+/** UX7: how clock times are written. SYSTEM follows the phone's 12/24 h setting. */
+enum class TimeFormatPref { SYSTEM, H12, H24 }
+
 // A corrupt file would otherwise throw on every read and crash-loop the app: start from defaults instead.
 private val Context.settingsDataStore by preferencesDataStore(
     "settings",
@@ -38,7 +49,10 @@ class SettingsRepository internal constructor(private val store: DataStore<Prefe
     @Inject constructor(@ApplicationContext context: Context) : this(context.settingsDataStore)
 
     private object K {
-        val lastPage = intPreferencesKey("last_page")
+        val lastPage = intPreferencesKey("last_page") // up to 3.0: the pager index, read once for migration
+        val lastPageName = stringPreferencesKey("last_page_name")
+        val hiddenPages = stringSetPreferencesKey("hidden_pages")
+        val idleReturnMin = intPreferencesKey("idle_return_min")
         val claudeEnabled = booleanPreferencesKey("claude_enabled")
         val photoSource = stringPreferencesKey("photo_source")
         val photoFolderUri = stringPreferencesKey("photo_folder_uri")
@@ -52,6 +66,10 @@ class SettingsRepository internal constructor(private val store: DataStore<Prefe
         val claudePlanName = stringPreferencesKey("claude_plan_name")
         val keepScreenOn = stringPreferencesKey("keep_screen_on")
         val nightBrightness = floatPreferencesKey("night_brightness")
+        val timeFormat = stringPreferencesKey("time_format")
+        val onboardingDone = booleanPreferencesKey("onboarding_done")
+        val gestureHintShown = booleanPreferencesKey("gesture_hint_shown")
+        val lastSeenVersion = longPreferencesKey("last_seen_version_code")
     }
 
     private fun <T> read(f: (Preferences) -> T): Flow<T> =
@@ -63,8 +81,29 @@ class SettingsRepository internal constructor(private val store: DataStore<Prefe
         store.edit { if (value == null) it.remove(key) else it[key] = value }
     }
 
-    val lastPage: Flow<Int> = read { it[K.lastPage] ?: 0 }
-    suspend fun setLastPage(value: Int) = write(K.lastPage, value)
+    /** The page shown last, by name so it survives pages being hidden or shown (UX10). */
+    val lastPage: Flow<Page> = read { p -> savedPage(p[K.lastPageName], p[K.lastPage]) }
+
+    suspend fun setLastPage(value: Page) = write(K.lastPageName, value.name)
+
+    /** Pages the user hid in Settings > Pages. Never contains the Clock. */
+    val hiddenPages: Flow<Set<Page>> = read(::hiddenFrom)
+    suspend fun setPageHidden(page: Page, hidden: Boolean) {
+        if (page == Page.CLOCK) return
+        store.edit { p ->
+            val now = hiddenFrom(p).let { if (hidden) it + page else it - page }
+            p[K.hiddenPages] = now.map { it.name }.toSet()
+        }
+    }
+    private fun hiddenFrom(p: Preferences): Set<Page> =
+        p[K.hiddenPages].orEmpty().mapNotNull { n -> Page.entries.firstOrNull { it.name == n } }.toSet() - Page.CLOCK
+
+    /** The pager's pages, in order (UX10). One read, so the first frame can use it. */
+    val visiblePages: Flow<List<Page>> = read { p -> visiblePages(hiddenFrom(p), p[K.claudeEnabled] ?: false) }
+
+    /** Minutes without a touch before the pager goes back to the Clock; 0 = off (the default). */
+    val idleReturnMin: Flow<Int> = read { (it[K.idleReturnMin] ?: 0).takeIf { m -> m in IDLE_RETURN_CHOICES } ?: 0 }
+    suspend fun setIdleReturnMin(value: Int) = write(K.idleReturnMin, value.takeIf { it in IDLE_RETURN_CHOICES } ?: 0)
 
     val claudeEnabled: Flow<Boolean> = read { it[K.claudeEnabled] ?: false }
     suspend fun setClaudeEnabled(value: Boolean) = write(K.claudeEnabled, value)
@@ -111,8 +150,26 @@ class SettingsRepository internal constructor(private val store: DataStore<Prefe
         read { p -> KeepScreenOn.entries.firstOrNull { it.name == p[K.keepScreenOn] } ?: KeepScreenOn.WHEN_CHARGING }
     suspend fun setKeepScreenOn(value: KeepScreenOn) = write(K.keepScreenOn, value.name)
 
+    /** UX1: the first-run setup was finished or skipped. */
+    val onboardingDone: Flow<Boolean> = read { it[K.onboardingDone] ?: false }
+    suspend fun setOnboardingDone() = write(K.onboardingDone, true)
+
+    /** UX2: the one-time swipe / long-press hint was dismissed. */
+    val gestureHintShown: Flow<Boolean> = read { it[K.gestureHintShown] ?: false }
+    suspend fun setGestureHintShown() = write(K.gestureHintShown, true)
+
+    /** UX17: the versionCode whose "What's new" the user has seen (0 = none yet). */
+    val lastSeenVersion: Flow<Long> = read { it[K.lastSeenVersion] ?: 0L }
+    suspend fun setLastSeenVersion(value: Long) = write(K.lastSeenVersion, value)
+
+    val timeFormat: Flow<TimeFormatPref> =
+        read { p -> TimeFormatPref.entries.firstOrNull { it.name == p[K.timeFormat] } ?: TimeFormatPref.SYSTEM }
+    suspend fun setTimeFormat(value: TimeFormatPref) = write(K.timeFormat, value.name)
+
     companion object {
+
         val PHOTO_INTERVAL_RANGE = 10..600
+        val IDLE_RETURN_CHOICES = listOf(0, 5, 15, 30)
         const val DEFAULT_NIGHT_BRIGHTNESS = 0.05f
         val NIGHT_BRIGHTNESS_RANGE = 0.01f..0.3f
     }
